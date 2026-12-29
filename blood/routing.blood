@@ -1,0 +1,90 @@
+namespace panel
+
+// Private in-process interface, little-endian u32 words. The first four
+// words count project positions, filaments, trays and manual pairs. Each
+// material has an id and two length-prefixed UTF-8 strings. Pairs are id, slot.
+@derive(Copy)
+struct Reader { at:u64 }
+
+priv fn word(b:[u8],mut r:Reader) -> u64 fails {std.Malformed} {
+    if r.at+4>b.len() {fail std.Malformed {at:r.at}}
+    let v=std.bytes.load_u32_le(b,r.at)
+    r.at+=4
+    v.to_u64()
+}
+
+priv fn field_text(b:[u8],mut r:Reader) -> str fails {std.Malformed} {
+    let n=word(b,mut r)?
+    let start=r.at
+    if n>b.len()-start {fail std.Malformed {at:start}}
+    r.at+=n
+    std.text.from_utf8_slice(b[start..r.at])?
+}
+
+priv fn read_materials(b:[u8],mut r:Reader,n:u64) -> Vec<Material> fails {std.Malformed} {
+    let items=Vec.with_capacity<Material>(n)
+    for _ in 0..n {
+        let id=word(b,mut r)?
+        let kind=field_text(b,mut r)?
+        let color=field_text(b,mut r)?
+        items.push(Material {id,kind:move kind,color:move color})
+    }
+    move items
+}
+
+fn read_route(b:[u8],manual:bool) -> Assignment fails {std.Malformed} {
+    let r=Reader {at:0}
+    let count=word(b,mut r)?
+    let nf=word(b,mut r)?
+    let nt=word(b,mut r)?
+    let np=word(b,mut r)?
+    if count>4096 || (!manual && np!=0) || (nf+nt)*12+np*8>b.len()-r.at {
+        fail std.Malformed {at:r.at}
+    }
+    let filaments=read_materials(b,mut r,nf)?
+    let trays=read_materials(b,mut r,nt)?
+    let pairs=Vec.with_capacity<Vec<u64>>(np)
+    for _ in 0..np {
+        let id=word(b,mut r)?
+        let slot=word(b,mut r)?
+        if id>4096 || slot>254 {fail std.Malformed {at:r.at}}
+        pairs.push([id,slot])
+    }
+    if r.at!=b.len() {fail std.Malformed {at:r.at}}
+    Assignment {count,materials:Materials {filaments:move filaments,trays:move trays},pairs:move pairs}
+}
+
+// Response: use_ams, pair count, three byte lengths, then pairs and the
+// three plugin arrays. A short buffer gets a size only, never partial data.
+priv fn write_route(m:CloudMapping,mut out:[u8]) -> u64 {
+    let size=20+m.pairs.len()*8+m.legacy.len()+m.addresses.len()+m.info.len()
+    if size>1048576 {return 0}
+    if size>out.len() {return size}
+    std.bytes.store_u32_le_slice(mut out,0,if m.use_ams {1} else {0})
+    std.bytes.store_u32_le_slice(mut out,4,m.pairs.len().to_u32())
+    std.bytes.store_u32_le_slice(mut out,8,m.legacy.len().to_u32())
+    std.bytes.store_u32_le_slice(mut out,12,m.addresses.len().to_u32())
+    std.bytes.store_u32_le_slice(mut out,16,m.info.len().to_u32())
+    let at:u64=20
+    for pair in m.pairs {
+        std.bytes.store_u32_le_slice(mut out,at,pair[0].to_u32())
+        std.bytes.store_u32_le_slice(mut out,at+4,pair[1].to_u32())
+        at+=8
+    }
+    for i in 0..m.legacy.len() {out[at+i]=m.legacy.byte(i)}
+    at+=m.legacy.len()
+    for i in 0..m.addresses.len() {out[at+i]=m.addresses.byte(i)}
+    at+=m.addresses.len()
+    for i in 0..m.info.len() {out[at+i]=m.info.byte(i)}
+    size
+}
+
+fn route(op:str,b:[u8],mut out:[u8]) -> u64 fails {std.Malformed} {
+    let request=read_route(b,op=="select-v1")?
+    if op=="suggest-v1" {
+        return write_route(CloudMapping {pairs:nearest(request.materials),use_ams:false,
+            legacy:"",addresses:"",info:""},mut out)
+    }
+    let result=mapped(mut request,op=="route-v1")?
+    write_route(result,mut out)
+}

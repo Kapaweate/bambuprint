@@ -6,6 +6,7 @@ namespace panel
 pub fn a1_engine(operation:[u8],input:[u8],mut output:[u8]) -> u64 {
     let .Ok(op)=try std.text.from_utf8_slice(operation) else {return 0}
     if input.len()>104857600 {return 0}
+    if op=="route-v1" || op=="select-v1" || op=="suggest-v1" {return route(op,input,mut output) ?? 0}
     if op=="mesh" {
         let .Ok(mesh)=try normalize(input) else {return 0}
         let b=mesh.view_of()
@@ -24,7 +25,7 @@ priv fn dispatch(op:str,raw:[u8]) -> str fails {std.Malformed,std.json.Bad} {
     if op=="nearest" {return std.json.encode(nearest(std.json.decode<Materials>(std.text.from_utf8_slice(raw)?)?))}
     if op=="mapping" || op=="automatic" {
         let request=std.json.decode<Assignment>(std.text.from_utf8_slice(raw)?)?
-        return cloud_mapping(mut request,op=="automatic")
+        return std.json.encode(mapped(mut request,op=="automatic")?)
     }
     if op=="snapshot" && raw.len()<=1024 {return render(std.text.from_utf8_slice(raw)?,true,false)}
     if op=="requests" {return requests(std.text.from_utf8_slice(raw)?)}

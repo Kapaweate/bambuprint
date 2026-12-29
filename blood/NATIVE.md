@@ -2,11 +2,13 @@
 
 The previous [native release](https://github.com/Kapaweate/bambuprint/commit/93a825d0387d5b7f0f81f2e26960f9134e2486b5) already ran geometry processing and most command safety rules in Blood. This comparison measures the additional change from Rust to Blood. Both builds are native and use the same compression and XML libraries.
 
-## Results
+## Original results
+
+See the [follow-up with 180 samples and allocation profiles](MAPPING.md) for the optimized interface. The figures below describe the initial port.
 
 Median elapsed time on one Apple Silicon Mac, release mode, Blood 0.0.26 and Rust 1.99. Each row uses 30 paired samples. [Download all 300 measurements](native-trials.csv).
 
-| Offline operation | Previous | Current | Change in time |
+| Offline operation | Previous | Initial port | Change in time |
 | --- | ---: | ---: | ---: |
 | Inspect a 100-move plate | 0.241 ms | 0.237 ms | 1.5% less |
 | Prepare and inspect a 100-move plate | 0.626 ms | 0.645 ms | 3.0% more |

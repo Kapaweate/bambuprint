@@ -10,8 +10,6 @@ struct Materials { filaments:Vec<Material>, trays:Vec<Material> }
 struct Spec { ids:Vec<u64>, spec:str }
 @derive(std.Json)
 struct Assignment { materials:Materials, count:u64, pairs:Vec<Vec<u64>> }
-@derive(std.Json, Copy)
-struct Address { ams_id:u64, slot_id:u64 }
 @derive(std.Json)
 struct CloudMapping { pairs:Vec<Vec<u64>>, legacy:str, addresses:str, info:str, use_ams:bool }
 
@@ -82,9 +80,9 @@ fn nearest(m:Materials) -> Vec<Vec<u64>> {
     for f in m.filaments {
         let best:u64=255
         let score:i64=1073741824
-        let material=std.text.ascii_lower_str(f.kind)
+
         for t in m.trays {
-            if used.contains(t.id) || std.text.ascii_lower_str(t.kind)!=material {continue}
+            if used.contains(t.id) || !std.text.eq_ignore_ascii_case(t.kind,f.kind) {continue}
             let delta=distance(f.color,t.color)
             if delta<score {
                 score=delta
@@ -98,36 +96,48 @@ fn nearest(m:Materials) -> Vec<Vec<u64>> {
     move pairs
 }
 
-fn cloud_mapping(mut a:Assignment,automatic:bool) -> str {
+fn mapped(mut a:Assignment,automatic:bool) -> CloudMapping fails {std.Malformed} {
     if automatic {a.pairs=nearest(a.materials)}
     let count=a.count
     for pair in a.pairs {
-        if pair.len()!=2 || pair[1]>=255 {return ""}
+        if pair.len()!=2 || pair[1]>=255 {fail std.Malformed {at:0}}
         if pair[0]>count {count=pair[0]}
     }
     // Limit work before allocating a vector from an untrusted project index.
-    if count>4096 {return ""}
-    let legacy:Vec<i64>=[]
-    let addresses:Vec<Address>=[]
-    let info:Vec<str>=[]
+    if count>4096 {fail std.Malformed {at:0}}
+    let legacy=std.bytes.Bytes.with_capacity(2+count*4)
+    let addresses=std.bytes.Bytes.with_capacity(2+count*30)
+    let info=std.bytes.Bytes.with_capacity(2+count*112)
+    legacy.push_byte(91)
+    addresses.push_byte(91)
+    info.push_byte(91)
     let use_ams=false
     for pair in a.pairs {if pair[1]!=254 {use_ams=true}}
     for i in 0..count {
+        if i!=0 {
+            legacy.push_byte(44)
+            addresses.push_byte(44)
+            info.push_byte(44)
+        }
         let slot:u64=255
-        for pair in a.pairs {if pair[0]==i+1 {
-            slot=pair[1]
-            break
-        }}
+        for pair in a.pairs {
+            if pair[0]==i+1 {
+                slot=pair[1]
+                break
+            }
+        }
         if slot==255 {
-            legacy.push(-1)
-            addresses.push(Address {ams_id:255,slot_id:255})
-            info.push("{\"ams\":-1,\"filamentId\":\"\",\"filamentType\":\"\",\"targetColor\":\"\"}")
+            legacy.push_str("-1")
+            addresses.push_str("{\"ams_id\":255,\"slot_id\":255}")
+            info.push_str("{\"ams\":-1,\"filamentId\":\"\",\"filamentType\":\"\",\"targetColor\":\"\"}")
             continue
         }
-        legacy.push(if slot==254 {-1} else {slot.to_i64()})
-        let unit=if slot>=128 {slot} else {slot/4}
-        let tray=if slot>=128 {0} else {slot%4}
-        addresses.push(Address {ams_id:unit,slot_id:tray})
+        if slot==254 {legacy.push_str("-1")} else {legacy.push_u64(slot)}
+        addresses.push_str("{\"ams_id\":")
+        addresses.push_u64(if slot>=128 {slot} else {slot/4})
+        addresses.push_str(",\"slot_id\":")
+        addresses.push_u64(if slot>=128 {0} else {slot%4})
+        addresses.push_byte(125)
         let source=""
         let kind=""
         let target=""
@@ -139,14 +149,27 @@ fn cloud_mapping(mut a:Assignment,automatic:bool) -> str {
                 break
             }
         }
-        for t in a.materials.trays {if t.id==slot {
-            target=t.color.clone()
-            break
-        }}
-        // Encode every variable string with the JSON encoder. The plugin
-        // distinguishes absent fields on unused slots from empty strings.
-        info.push("{\"ams\":$slot,\"filamentId\":\"\",\"filamentType\":${std.json.encode(kind)},\"nozzleId\":0,\"sourceColor\":${std.json.encode(source)},\"targetColor\":${std.json.encode(target)}}")
+        for t in a.materials.trays {
+            if t.id==slot {
+                target=t.color.clone()
+                break
+            }
+        }
+        // Variable text must always pass through the JSON string encoder.
+        info.push_str("{\"ams\":")
+        info.push_u64(slot)
+        info.push_str(",\"filamentId\":\"\",\"filamentType\":")
+        info.push_str(std.json.encode(kind))
+        info.push_str(",\"nozzleId\":0,\"sourceColor\":")
+        info.push_str(std.json.encode(source))
+        info.push_str(",\"targetColor\":")
+        info.push_str(std.json.encode(target))
+        info.push_byte(125)
+        if info.len()>1048576 {fail std.Malformed {at:i}}
     }
-    std.json.encode(CloudMapping {pairs:a.pairs.clone(),legacy:std.json.encode(legacy),addresses:std.json.encode(addresses),
-        info:"[${std.text.join(info,",")}]",use_ams})
+    legacy.push_byte(93)
+    addresses.push_byte(93)
+    info.push_byte(93)
+    CloudMapping {pairs:std.mem.take(mut a.pairs),legacy:legacy.into_str()?,addresses:addresses.into_str()?,
+        info:info.into_str()?,use_ams}
 }

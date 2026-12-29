@@ -90,3 +90,26 @@ test "cloud slot syntax and color comparison" {
     assert distance("010101","000000")==3
     assert distance("bad","ABCDEF")>195075
 }
+
+test "versioned mapping carries only complete arrays across the boundary" {
+    let req=std.bytes.Bytes.new()
+    for v in [1u32,1,1,0,1,3] {req.push_u32_le(v)}
+    req.push_str("PLA")
+    req.push_u32_le(7)
+    req.push_str("#123abc")
+    req.push_u32_le(3)
+    req.push_u32_le(3)
+    req.push_str("pla")
+    req.push_u32_le(8)
+    req.push_str("123ABCFF")
+    let reply=std.bytes.Bytes.zeroed(512)
+    let out=reply.slice_mut(0,512)
+    let n=route("route-v1",req,mut out) ?? 0
+    assert n>28 && n<512
+    assert std.bytes.load_u32_le(reply,0)==1
+    assert std.bytes.load_u32_le(reply,4)==1
+    assert std.bytes.load_u32_le(reply,20)==1
+    assert std.bytes.load_u32_le(reply,24)==3
+    let body=reply.to_str_range(28,n) ?? ""
+    assert body=="[3][{\"ams_id\":0,\"slot_id\":3}][{\"ams\":3,\"filamentId\":\"\",\"filamentType\":\"PLA\",\"nozzleId\":0,\"sourceColor\":\"123ABCFF\",\"targetColor\":\"123ABCFF\"}]"
+}

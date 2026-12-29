@@ -35,7 +35,21 @@ pub fn engine(op: &str, bytes: &[u8]) -> Result<Vec<u8>> {
     };
     ensure!(bytes.len() <= 100 * MIB && cap <= 12 * MIB, "BAD_INPUT");
     let mut buf = vec![0u8; cap];
-    // SAFETY: neither immutable input aliases the new buffer. All slices
+    let n = call_into(op, bytes, &mut buf)?;
+    ensure!(n <= cap, "POLICY");
+    buf.truncate(n);
+    Ok(buf)
+}
+
+// A short v1 routing buffer returns the required length. No other caller
+// may use more than the supplied capacity.
+pub fn call_into(op: &str, bytes: &[u8], buf: &mut [u8]) -> Result<usize> {
+    ensure!(
+        bytes.len() <= 100 * MIB && buf.len() <= 12 * MIB,
+        "BAD_INPUT"
+    );
+    let cap = buf.len();
+    // SAFETY: neither immutable input aliases the exclusive buffer. All slices
     // remain alive through this synchronous call. Traps never grant approval.
     let (n, trap) = unsafe {
         ensure!(blood_thread_enter() == 0, "POLICY");
@@ -51,9 +65,8 @@ pub fn engine(op: &str, bytes: &[u8]) -> Result<Vec<u8>> {
         blood_thread_leave();
         (len, trap)
     };
-    ensure!(trap == 0 && n > 0 && n <= cap as u64, "POLICY");
-    buf.truncate(n as usize);
-    Ok(buf)
+    ensure!(trap == 0 && n > 0, "POLICY");
+    Ok(usize::try_from(n)?)
 }
 pub fn evaluate(op: &str, v: &V) -> Result<V> {
     Ok(serde_json::from_slice(&engine(

@@ -397,7 +397,7 @@ fn loaded_filaments(
         Ok(report) => print::trays(&report)
             .iter()
             .filter_map(|t| {
-                let f = presets.filament_for_tray(&machine.name, &t.info_idx)?;
+                let f = presets.filament_for_tray(&machine.name, t.info_idx)?;
                 Some((
                     f.name.clone(),
                     format!("{} — loaded in {}", short(&f.name), t.slot.describe()),

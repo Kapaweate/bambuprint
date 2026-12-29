@@ -1,12 +1,12 @@
 //! Sending a sliced project to a cloud printer through the plugin's `start_print`.
 
 use crate::agent::{Agent, Event};
-use crate::bridge::{engine, evaluate};
+use crate::bridge::evaluate;
 use crate::ffi::BpPrintParams;
 use crate::printers::Printer;
 use crate::threemf::{Plate, Project};
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
+mod route;
 use serde_json::{Map, Value, json};
 use std::ffi::CString;
 use std::path::Path;
@@ -69,23 +69,23 @@ pub fn parse_ams_spec(spec: &str, plate: &Plate) -> Result<Vec<(u32, Slot)>> {
 
 /// A tray as reported by the printer.
 #[derive(Debug, Clone)]
-pub struct Tray {
+pub struct Tray<'a> {
     pub slot: Slot,
-    pub kind: String,
-    pub color: String,
+    pub kind: &'a str,
+    pub color: &'a str,
     /// Bambu filament id of the loaded spool (e.g. GFA00), when known.
-    pub info_idx: String,
+    pub info_idx: &'a str,
 }
 
-impl Tray {
+impl Tray<'_> {
     pub fn describe(&self) -> String {
-        let color = self.color.get(..6).unwrap_or(&self.color);
+        let color = self.color.get(..6).unwrap_or(self.color);
         format!("{}: {} #{color}", self.slot.describe(), self.kind)
     }
 }
 
 /// Loaded trays in the printer's status report, AMS units first, then the external spool.
-pub fn trays(report: &Map<String, Value>) -> Vec<Tray> {
+pub fn trays(report: &Map<String, Value>) -> Vec<Tray<'_>> {
     let num = |v: Option<&Value>| {
         v.and_then(|v| {
             v.as_str()
@@ -107,11 +107,7 @@ pub fn trays(report: &Map<String, Value>) -> Vec<Tray> {
                 .into_iter()
                 .flatten()
             {
-                let kind = tray
-                    .get("tray_type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
+                let kind = tray.get("tray_type").and_then(Value::as_str).unwrap_or("");
                 if kind.is_empty() {
                     continue;
                 }
@@ -121,16 +117,11 @@ pub fn trays(report: &Map<String, Value>) -> Vec<Tray> {
                 } else {
                     Slot::Ams(ams_id * 4 + slot_id)
                 };
-                let color = tray
-                    .get("tray_color")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
+                let color = tray.get("tray_color").and_then(Value::as_str).unwrap_or("");
                 let info_idx = tray
                     .get("tray_info_idx")
                     .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
+                    .unwrap_or("");
                 out.push(Tray {
                     slot,
                     kind,
@@ -141,17 +132,9 @@ pub fn trays(report: &Map<String, Value>) -> Vec<Tray> {
         }
     }
     if let Some(vt) = report.get("vt_tray") {
-        let kind = vt
-            .get("tray_type")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let kind = vt.get("tray_type").and_then(Value::as_str).unwrap_or("");
         if !kind.is_empty() {
-            let color = vt
-                .get("tray_color")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
+            let color = vt.get("tray_color").and_then(Value::as_str).unwrap_or("");
             out.push(Tray {
                 slot: Slot::External,
                 kind,
@@ -159,74 +142,29 @@ pub fn trays(report: &Map<String, Value>) -> Vec<Tray> {
                 info_idx: vt
                     .get("tray_info_idx")
                     .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
+                    .unwrap_or(""),
             });
         }
     }
     out
 }
 
-#[derive(Serialize)]
-struct Material<'a> {
-    id: i64,
-    kind: &'a str,
-    color: &'a str,
-}
-#[derive(Serialize)]
-struct Materials<'a> {
-    filaments: Vec<Material<'a>>,
-    trays: Vec<Material<'a>>,
-}
-#[derive(Serialize)]
-struct Assignment<'a> {
-    count: usize,
-    materials: Materials<'a>,
-    pairs: Vec<(u32, i32)>,
-}
-#[derive(Deserialize)]
-struct Response {
-    pairs: Value,
-    legacy: String,
-    addresses: String,
-    info: String,
-    use_ams: bool,
-}
-
-fn materials<'a>(plate: &'a Plate, loaded: &'a [Tray]) -> Materials<'a> {
-    Materials {
-        filaments: plate
-            .filaments
-            .iter()
-            .map(|f| Material {
-                id: f.id.into(),
-                kind: &f.kind,
-                color: &f.color,
-            })
-            .collect(),
-        trays: loaded
-            .iter()
-            .map(|t| Material {
-                id: t.slot.tray_id().into(),
-                kind: &t.kind,
-                color: &t.color,
-            })
-            .collect(),
-    }
-}
-
+#[cfg(test)]
 pub fn auto_map(plate: &Plate, report: &Map<String, Value>) -> Result<Vec<(u32, Slot)>> {
     let loaded = trays(report);
-    let input = serde_json::to_vec(&materials(plate, &loaded))?;
-    checked_pairs(
-        plate,
-        &loaded,
-        serde_json::from_slice(&engine("nearest", &input)?)?,
-    )
+    suggestions(plate, &loaded)
 }
 
-fn checked_pairs(plate: &Plate, loaded: &[Tray], result: Value) -> Result<Vec<(u32, Slot)>> {
-    let pairs = pairs_from_engine(result)?;
+fn suggestions(plate: &Plate, loaded: &[Tray<'_>]) -> Result<Vec<(u32, Slot)>> {
+    let (pairs, _) = route::run(plate, loaded, 0, None, true)?;
+    checked_pairs(plate, loaded, pairs)
+}
+
+fn checked_pairs(
+    plate: &Plate,
+    loaded: &[Tray<'_>],
+    pairs: Vec<(u32, Slot)>,
+) -> Result<Vec<(u32, Slot)>> {
     if let Some(f) = plate.filaments.get(pairs.len()) {
         let have: Vec<String> = loaded
             .iter()
@@ -255,7 +193,7 @@ fn checked_pairs(plate: &Plate, loaded: &[Tray], result: Value) -> Result<Vec<(u
 pub fn ask_map(plate: &Plate, report: Option<&Map<String, Value>>) -> Result<Vec<(u32, Slot)>> {
     let loaded = report.map(trays).unwrap_or_default();
     let suggested = report
-        .and_then(|r| auto_map(plate, r).ok())
+        .and_then(|_| suggestions(plate, &loaded).ok())
         .unwrap_or_default();
     let mut choices: Vec<(Slot, String)> = loaded
         .iter()
@@ -301,37 +239,13 @@ pub fn build_mapping(
     report: Option<&Map<String, Value>>,
 ) -> Result<Selection> {
     let loaded = report.map(trays).unwrap_or_default();
-    let request = Assignment {
-        count: project.filament_count,
-        materials: materials(plate, &loaded),
-        pairs: pairs
-            .unwrap_or_default()
-            .iter()
-            .map(|(id, s)| (*id, s.tray_id()))
-            .collect(),
-    };
-    let op = if pairs.is_some() {
-        "mapping"
+    let (chosen, mapping) = route::run(plate, &loaded, project.filament_count, pairs, false)?;
+    if let Some(requested) = pairs {
+        ensure!(requested == chosen, "sender slot selection changed");
+        Ok((chosen, mapping))
     } else {
-        "automatic"
-    };
-    let reply: Response = serde_json::from_slice(&engine(op, &serde_json::to_vec(&request)?)?)?;
-    let chosen = if let Some(requested) = pairs {
-        let actual = pairs_from_engine(reply.pairs)?;
-        ensure!(requested == actual, "sender slot selection changed");
-        actual
-    } else {
-        checked_pairs(plate, &loaded, reply.pairs)?
-    };
-    Ok((
-        chosen,
-        Mapping {
-            ams_mapping: reply.legacy,
-            ams_mapping2: reply.addresses,
-            ams_mapping_info: reply.info,
-            use_ams: reply.use_ams,
-        },
-    ))
+        Ok((checked_pairs(plate, &loaded, chosen)?, mapping))
+    }
 }
 
 pub struct PrintRequest<'a> {
