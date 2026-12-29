@@ -1,5 +1,9 @@
 # Printer Panel
 
+**Have an A1?** [Connect your printer and prepare a plate](a1/README.md) with the optional local companion. It feeds live readings into the same Blood renderer. Camera, planning, approval and cloud submission run separately. No device is needed for the examples below.
+
+## Offline viewer
+
 A read-only Blood viewer for 3D printer snapshots. People get a terminal dashboard. Agents get one JSON object per input line, including the same display text. Both views come from the same Blood function.
 
 The viewer reads standard input and exits. It has no printer commands, background process, account access or network client. It does not invoke any other tool in this repository.

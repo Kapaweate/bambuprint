@@ -1,5 +1,7 @@
 # bambuprint
 
+**On the blood branch** — [Try the Blood terminal panel](blood/README.md) or [connect your own A1](blood/a1/README.md). The optional A1 workflow adds LAN status, camera stills, multicolor planning, JSON for agents and a reviewed handoff to this Rust CLI. Submissions through that workflow start disabled. The standalone Rust commands below operate independently.
+
 Slice models and print them on Bambu Lab printers through Bambu Cloud, from the command line.
 
 Cloud access goes through Bambu's own network plugin (`libbambu_networking.so`, the library Bambu Studio

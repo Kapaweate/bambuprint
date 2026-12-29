@@ -171,6 +171,9 @@ struct PrintArgs {
     /// Printer name, name prefix or serial (default: the configured default printer)
     #[arg(short, long, env = "BAMBUPRINT_PRINTER")]
     printer: Option<String>,
+    /// Require a matching serial and an idle or finished cloud report for a reviewed plate
+    #[arg(long, requires = "printer", conflicts_with = "force")]
+    require_exact_device: bool,
     /// Plate to print (required when the file has several sliced plates)
     #[arg(long)]
     plate: Option<u32>,
@@ -655,6 +658,14 @@ fn print_cmd(paths: &Paths, settings: &Settings, args: PrintArgs) -> Result<()> 
             .as_deref()
             .or(settings.default_printer.as_deref()),
     )?;
+    if args.require_exact_device
+        && !args
+            .printer
+            .as_deref()
+            .is_some_and(|id| printer.dev_id.eq_ignore_ascii_case(id))
+    {
+        bail!("reviewed printer does not match the selected device");
+    }
     if !printer.online && !args.force {
         bail!("{} is offline (use --force to send anyway)", printer.name);
     }
@@ -688,6 +699,18 @@ fn print_cmd(paths: &Paths, settings: &Settings, args: PrintArgs) -> Result<()> 
             "{} is busy ({state}); wait for it to finish or use --force",
             printer.name
         );
+    }
+
+    if args.require_exact_device
+        && !matches!(
+            report
+                .as_ref()
+                .and_then(|r| r.get("gcode_state"))
+                .and_then(|v| v.as_str()),
+            Some("IDLE" | "FINISH")
+        )
+    {
+        bail!("reviewed printer has no idle or finished cloud report");
     }
 
     // 5. Map filaments to trays.
@@ -897,4 +920,25 @@ fn config_cmd(paths: &Paths, settings: &mut Settings, cmd: ConfigCmd) -> Result<
     settings.save(paths)?;
     crate::outln!("Saved.");
     Ok(())
+}
+
+#[cfg(test)]
+mod reviewed_device_tests {
+    use super::*;
+
+    #[test]
+    fn exact_mode_requires_a_target_and_rejects_force() {
+        let args = [
+            "bambuprint",
+            "print",
+            "--require-exact-device",
+            "sample.gcode.3mf",
+        ];
+        let selected = ["--printer", "example", "--ams", "1:0"];
+        assert!(Cli::try_parse_from(args.into_iter().chain(selected)).is_ok());
+        assert!(Cli::try_parse_from(args.into_iter().chain(selected).chain(["--force"])).is_err());
+        if std::env::var_os("BAMBUPRINT_PRINTER").is_none() {
+            assert!(Cli::try_parse_from(args).is_err());
+        }
+    }
 }

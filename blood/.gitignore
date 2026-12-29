@@ -10,3 +10,20 @@ __pycache__/
 *.json
 *.jsonl
 !/examples/snapshots.jsonl
+# Runtime data and local build inputs
+*.jpg
+*.jpeg
+*.png
+*.3mf
+*.stl
+*.gcode
+*.AppImage
+*.so*
+*.pem
+*.key
+*.photo
+*.spent
+*.pyc
+.venv/
+.ruff_cache/
+bambuprint-panel/
