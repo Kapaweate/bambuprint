@@ -229,16 +229,19 @@ fn rewrite(files: &mut Files, colors: &[String]) -> Result<()> {
     files.insert(INFO.into(), as_xml(&info)?);
     Ok(())
 }
-pub fn prepare(b: &[u8], colors: &[String]) -> Result<Vec<u8>> {
+pub fn prepare(b: &[u8], name: &str, dims: &V, colors: &[String]) -> Result<(V, Vec<u8>)> {
     let mut files = unpack(b, false)?;
     let before = digest(field(&files, GCODE)?);
     rewrite(&mut files, colors)?;
     let data = pack(&files)?;
-    ensure!(
-        data.len() <= 32 * MIB && digest(field(&unpack(&data, true)?, GCODE)?) == before,
-        "PLATE"
-    );
-    Ok(data)
+    drop(files);
+    // Reopen and verify the final archive. Share that decode with inspection
+    // only here. Confirmation always reopens the exact saved plate.
+    ensure!(data.len() <= 32 * MIB, "PLATE");
+    let checked = unpack(&data, true)?;
+    ensure!(digest(field(&checked, GCODE)?) == before, "PLATE");
+    let job = inspect_files(&data, name, dims, colors, checked)?;
+    Ok((job, data))
 }
 
 fn profile(cfg: &V, n: usize) -> Result<()> {
@@ -269,19 +272,15 @@ fn profile(cfg: &V, n: usize) -> Result<()> {
         &serde_json::to_vec(&json!({"config":cfg,"count":n,"templates":hashes}))?,
     )
 }
-fn amount(s: &str) -> Result<f64> {
-    ensure!(
-        Regex::new(r"^[0-9]{1,6}(?:\.[0-9]{1,6})?$")?.is_match(s),
-        "PLATE"
-    );
-    Ok(s.parse()?)
-}
 pub fn inspect(body: &[u8], name: &str, dims: &V, colors: &[String]) -> Result<V> {
     ensure!(
         body.len() <= 32 * MIB && (1..=4).contains(&colors.len()),
         "PLATE"
     );
-    let f = unpack(body, true)?;
+    inspect_files(body, name, dims, colors, unpack(body, true)?)
+}
+fn inspect_files(body: &[u8], name: &str, dims: &V, colors: &[String], f: Files) -> Result<V> {
+    ensure!((1..=4).contains(&colors.len()), "PLATE");
     let cfg = unique(field(&f, PROFILE)?)?;
     profile(&cfg, colors.len())?;
     let summary = xml(field(&f, INFO)?)?;
@@ -289,20 +288,8 @@ pub fn inspect(body: &[u8], name: &str, dims: &V, colors: &[String]) -> Result<V
     let p = only_plate(&summary)?;
     let m = meta(p)?;
     let get = |key: &str| m.get(key).map(String::as_str).context("PLATE");
-    ensure!(
-        get("index")? == "1"
-            && get("printer_model_id")? == "N2S"
-            && get("nozzle_diameters")? == "0.6"
-            && matches!(get("outside")?, "0" | "false"),
-        "PLATE"
-    );
     let settings = xml(field(&f, SETTINGS)?)?;
-    ensure!(
-        meta(only_plate(&settings)?)?
-            .get("gcode_file")
-            .is_some_and(|s| s == GCODE),
-        "PLATE"
-    );
+    let links = meta(only_plate(&settings)?)?;
     let g = field(&f, GCODE)?;
     let hash = openssl::hash::hash(openssl::hash::MessageDigest::md5(), g)?;
     ensure!(
@@ -310,86 +297,30 @@ pub fn inspect(body: &[u8], name: &str, dims: &V, colors: &[String]) -> Result<V
             .eq_ignore_ascii_case(std::str::from_utf8(field(&f, &format!("{GCODE}.md5"))?)?.trim()),
         "PLATE"
     );
-    let text = std::str::from_utf8(g)?;
-    ensure!(
-        text.contains(";===== machine: A1")
-            && !text.contains("G1 X10.1 Y200")
-            && !text.contains('\0'),
-        "PLATE"
-    );
-    let mut headers = BTreeMap::new();
-    let mut layers = 0u64;
-    let mut heights = 0;
-    let mut top = 0f64;
-    let mut declared = None;
-    let mut tools = BTreeSet::new();
-    let tool = Regex::new(r"^M620 S([0-9]+)A\b")?;
-    for line in text.lines() {
-        if line == "; CHANGE_LAYER" {
-            layers += 1
-        }
-        if let Some(s) = line.strip_prefix("; total layer number: ") {
-            ensure!(declared.replace(s).is_none(), "PLATE")
-        }
-        if let Some(s) = line.strip_prefix("; Z_HEIGHT: ") {
-            ensure!(s.bytes().all(|c| c.is_ascii_digit() || c == b'.'), "PLATE");
-            heights += 1;
-            top = top.max(s.parse()?);
-        }
-        if let Some((k, v)) = line.strip_prefix("; ").and_then(|s| s.split_once(" = "))
-            && matches!(
-                k,
-                "printer_model" | "nozzle_diameter" | "curr_bed_type" | "filament_colour"
-            )
-        {
-            ensure!(
-                v.is_ascii() && headers.insert(k, v.trim()).is_none(),
-                "PLATE"
-            );
-        }
-        if line.starts_with("M620 ")
-            && let Some(c) = tool.captures(line)
-        {
-            tools.insert(c[1].parse::<u64>()?.checked_add(1).context("PLATE")?);
-        }
+    // Blood scans exactly the bytes covered by the checksum. Metadata,
+    // command validation and first-layer clearance share the traversal.
+    let op = if colors.len() > 1 {
+        "inspect_multi"
+    } else {
+        "inspect"
+    };
+    let scanned: V = serde_json::from_slice(&engine(op, g).context("PLATE")?)?;
+    let layers = number(&scanned["layers"])?;
+    let mut spools = vec![];
+    for f in items(p, "filament") {
+        ensure!(spools.len() < colors.len(), "COLORS");
+        spools.push(json!({"id":attr(f,"id")?,"material":attr(f,"type")?,"color":attr(f,"color")?,"grams":attr(f,"used_g")?}));
     }
-    ensure!(
-        declared == Some(layers.to_string().as_str())
-            && headers.get("printer_model") == Some(&"Bambu Lab A1")
-            && headers.get("nozzle_diameter") == Some(&"0.6")
-            && headers.get("curr_bed_type") == Some(&"Textured PEI Plate"),
-        "PLATE"
-    );
-    let labels: Vec<_> = headers
-        .get("filament_colour")
-        .context("PLATE")?
-        .split(';')
-        .collect();
-    ensure!(cfg["filament_colour"] == json!(labels), "COLORS");
-    let grams = amount(get("weight")?)?;
-    let seconds = get("prediction")?.parse::<u64>()?;
-    let mut used = vec![0f64; colors.len()];
-    for filament in items(p, "filament") {
-        let idx = attr(filament, "id")?.parse::<usize>()?;
-        ensure!(
-            idx > 0
-                && idx <= colors.len()
-                && used[idx - 1] == 0.0
-                && attr(filament, "type")? == "PLA"
-                && attr(filament, "color")?.eq_ignore_ascii_case(&format!("#{}", colors[idx - 1])),
-            "COLORS"
-        );
-        used[idx - 1] = amount(attr(filament, "used_g")?)?;
-        ensure!(used[idx - 1] > 0.0, "PLATE");
-    }
-    check(
-        "plate",
-        &serde_json::to_vec(
-            &json!({"weight":grams,"seconds":seconds,"height":top,"model_height":dims[2],
-        "colors":colors,"labels":labels,"used":used,"tools":tools,"layers":layers,"heights":heights}),
-        )?,
-    )?;
-    check(if colors.len() > 1 { "multi" } else { "single" }, g)?;
+    let summary=evaluate("estimate",&json!({
+        "index":get("index")?,"model":get("printer_model_id")?,"nozzle":get("nozzle_diameters")?,
+        "outside":get("outside")?,"linked":links.get("gcode_file").context("PLATE")?,
+        "grams":get("weight")?,"prediction":get("prediction")?,"spools":spools,
+        "scan":scanned,"colors":colors,"model_height":dims[2],"profile_colors":cfg["filament_colour"]
+    })).context("PLATE")?;
+    let grams = summary["grams"].as_f64().context("PLATE")?;
+    let seconds = number(&summary["seconds"])?;
+    let used: Vec<f64> = serde_json::from_value(summary["used"].clone())?;
+    ensure!(used.len() == colors.len(), "COLORS");
     let filaments: Vec<_> = colors
         .iter()
         .enumerate()

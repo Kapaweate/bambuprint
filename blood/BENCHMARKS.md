@@ -1,5 +1,7 @@
 # Offline A1 benchmarks
 
+For the next conversion and its independent Rust baseline, see the [native comparison](NATIVE.md).
+
 Compared with [the previous companion](https://github.com/Kapaweate/bambuprint/commit/7b367069f710ca1e1568d38b8710b1630cbfa490) on one Apple Silicon Mac. Times are medians in milliseconds. Each pair used the same input. Ratios use unrounded medians. [Download the trials](benchmark-trials.csv).
 
 | Operation | Pairs | Previous (ms) | Native (ms) | Previous / native |

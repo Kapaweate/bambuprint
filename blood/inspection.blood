@@ -1,0 +1,118 @@
+namespace panel
+
+// Count the same lines that pass command and first-layer validation.
+// Never trust a declared layer count, tool list or platform in isolation.
+@derive(std.Json)
+struct Evidence {
+    layers:u64, heights:u64, height:f64, labels:Vec<str>, tools:Vec<u64>
+}
+struct Scan {
+    required:bool, evidence:Evidence, declared:str, headers:u64, selected:u64
+}
+fn new_scan(required:bool) -> Scan {
+    Scan {required, evidence:Evidence {layers:0,heights:0,height:0.0,labels:[],tools:[]},
+        declared:"",headers:0,selected:0}
+}
+fn metadata_line(line:str,mut a:Scan) -> bool {
+    if line=="; CHANGE_LAYER" {
+        a.evidence.layers+=1
+        return a.evidence.layers<=10000
+    }
+    let count="; total layer number: "
+    if line.starts_with(count) {
+        if a.declared!="" {return false}
+        a.declared=line[count.len()..line.len()].clone()
+        return digits(a.declared,1,5)
+    }
+    let z="; Z_HEIGHT: "
+    if line.starts_with(z) {
+        let s=line[z.len()..line.len()]
+        for i in 0..s.len() {if s.byte(i)!=46 && !std.text.is_ascii_digit(s.byte(i)) {return false}}
+        let .Ok(h)=try std.num.parse_f64(s) else {return false}
+        if !h.is_finite() || h>256.0 {return false}
+        a.evidence.heights+=1
+        if h>a.evidence.height {a.evidence.height=h}
+        return true
+    }
+    let .Ok(at)=try line.find(" = ") else {return true}
+    let key=line[0..at]
+    let bit:u64=if key=="; printer_model" {1} else if key=="; nozzle_diameter" {2}
+        else if key=="; curr_bed_type" {4} else if key=="; filament_colour" {8} else {0}
+    if bit==0 {return true}
+    if (a.headers & bit)!=0 {return false}
+    a.headers=a.headers | bit
+    let raw=line[at+3..line.len()]
+    for i in 0..raw.len() {if raw.byte(i)>127 {return false}}
+    let value=raw.trim()
+    if bit==1 {return value=="Bambu Lab A1"}
+    if bit==2 {return value=="0.6"}
+    if bit==4 {return value=="Textured PEI Plate"}
+    if value.len()>31 {return false}
+    for label in value.split(";") {
+        if label.len()!=7 || !label.starts_with("#") || !hex_code(label[1..7],6) {return false}
+        a.evidence.labels.push(label.clone())
+    }
+    true
+}
+fn inspect_program(text:str,multi:bool) -> str {
+    if !text.contains(";===== machine: A1") || text.contains("G1 X10.1 Y200") {return ""}
+    let a=new_scan(true)
+    if !scan_program(text,true,multi,mut a) {return ""}
+    if a.headers!=15 || a.declared!="${a.evidence.layers}" || a.evidence.layers==0 ||
+        a.evidence.layers!=a.evidence.heights || a.evidence.height<=0.0 {return ""}
+    for i in 0..4 {
+        if (a.selected & (1 << i))!=0 {a.evidence.tools.push(i+1)}
+    }
+    std.json.encode(a.evidence)
+}
+
+fn ams_argument(pairs:Vec<Vec<u64>>) -> str {
+    if pairs.is_empty() || pairs.len()>4 {return ""}
+    let used=Set.new<u64>()
+    let result:Vec<str>=[]
+    for i in 0..pairs.len() {
+        let p=pairs[i]
+        if p.len()!=2 || p[0]!=i+1 || p[1]<1 || p[1]>4 || !used.insert(p[1]) {return ""}
+        result.push("${i+1}:${p[1]-1}")
+    }
+    std.text.join(result,",")
+}
+
+@derive(std.Json)
+struct Spool { id:str, material:str, color:str, grams:str }
+@derive(std.Json)
+struct StudioPlate {
+    index:str, model:str, nozzle:str, outside:str, linked:str, grams:str, prediction:str,
+    spools:Vec<Spool>, scan:Evidence, colors:Vec<str>, model_height:f64, profile_colors:Vec<str>
+}
+@derive(std.Json)
+struct Estimate { grams:f64, seconds:u64, used:Vec<f64> }
+
+fn measured(s:str) -> f64 {
+    if !decimal_ok(s,6,6,false,false) {return 0.0}
+    std.num.parse_f64(s) ?? 0.0
+}
+
+fn estimate(p:StudioPlate) -> str {
+    if p.index!="1" || p.model!="N2S" || p.nozzle!="0.6" || (p.outside!="0" && p.outside!="false") ||
+        p.linked!="Metadata/plate_1.gcode" {return ""}
+    let n=p.colors.len()
+    if n==0 || n>4 || p.profile_colors.len()!=n || p.scan.labels.len()!=n || p.spools.len()!=n {return ""}
+    let used=Vec.filled<f64>(n,0.0)
+    for i in 0..n {
+        if p.profile_colors[i]!=p.scan.labels[i] {return ""}
+        let f=p.spools[i]
+        let id=std.num.parse_u64(f.id) ?? 0
+        if id==0 || id>n || used[id-1]!=0.0 || f.material!="PLA" ||
+            std.text.ascii_upper_str(f.color)!="#${p.colors[id-1]}" {return ""}
+        let g=measured(f.grams)
+        if g<=0.0 {return ""}
+        used[id-1]=g
+    }
+    let grams=measured(p.grams)
+    let seconds=std.num.parse_u64(p.prediction) ?? 0
+    if !plate_ok(PlateSummary {weight:grams,seconds,height:p.scan.height,model_height:p.model_height,
+        colors:p.colors.clone(),labels:p.scan.labels.clone(),used:used.clone(),tools:p.scan.tools.clone(),
+        layers:p.scan.layers,heights:p.scan.heights}) {return ""}
+    std.json.encode(Estimate {grams,seconds,used:move used})
+}

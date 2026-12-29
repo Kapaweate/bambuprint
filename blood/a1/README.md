@@ -23,9 +23,11 @@ cargo install --locked --path a1
 a1 capabilities --json
 ```
 
-Put Cargo's installation directory on PATH. The companion works independently of the standalone viewer. Neither requires a Python interpreter. The default tests use fictional data and a simulated sender. To include the two stock-profile checks, set `BBL_PROFILES` to Studio's local `profiles/BBL` directory and append `-- --include-ignored` to the test command. See the [benchmark results](../BENCHMARKS.md).
+Put Cargo's installation directory on PATH. The companion works independently of the standalone viewer. Neither requires a Python interpreter. The default tests use fictional data and a simulated sender. To include the two stock-profile checks and the offline archive benchmark, set `BBL_PROFILES` to Studio's local `profiles/BBL` directory and append `-- --include-ignored` to the test command. See the [native benchmarks](../NATIVE.md).
 
 **Upgrading from the Python companion?** Keep the private state directory and attempt journal. Resolve any uncertain submission before proceeding. The previous permission flag cannot enable this build. Stop using the previous client, rebuild and pin the worker, then explicitly enable the new client if needed. Prepare a new plan and review it before any submission. Setup, worker selection and enabling require an interactive terminal. The remaining commands assume you are in `blood/a1`.
+
+**Upgrading an existing native install?** A rebuilt cloud sender has a new file digest. Review its provenance and pin it again with the interactive enable command before requesting any new submission. Old reviews must never be reused. The permission switch applies only to the companion.
 
 ## Connect a printer
 

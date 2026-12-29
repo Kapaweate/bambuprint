@@ -108,12 +108,12 @@ pub fn slice(root: &Path, args: &[String]) -> Result<(V, Vec<u8>)> {
         !path.join("sliced").symlink_metadata()?.is_symlink(),
         "PLATE"
     );
-    let body = archive::prepare(
+    archive::prepare(
         &read(&path.join("sliced/job.3mf"), 120 * MIB, false)?,
+        name,
+        &dims,
         &colors,
-    )?;
-    let job = archive::inspect(&body, name, &dims, &colors)?;
-    Ok((job, body))
+    )
 }
 fn block() -> Vec<u8> {
     let mut b = vec![0; 80];
@@ -437,6 +437,40 @@ mod tests {
 #[test]
 #[ignore = "requires local BBL_PROFILES"]
 fn stock_archive_round_trip() -> Result<()> {
+    let (f, colors) = stock_fixture()?;
+    let code = &f[archive::GCODE];
+    let (prepared, body) = archive::prepare(
+        &archive::pack(&f)?,
+        "fixture",
+        &json!([5, 5, 0.24]),
+        &colors,
+    )?;
+    let inspect = |b: &[u8]| archive::inspect(b, "fixture", &json!([5, 5, 0.24]), &colors);
+    let job = inspect(&body)?;
+    assert_eq!(prepared, job);
+    assert_eq!(job["minutes"], 1);
+    let clean = archive::unpack(&body, true)?;
+    assert_eq!(&clean[archive::GCODE], code);
+    for key in [
+        "nozzle_temperature",
+        "machine_start_gcode",
+        "layer_height",
+        "curr_bed_type",
+    ] {
+        let mut changed = clean.clone();
+        let mut bad = unique(&f[PROFILE])?;
+        bad[key] = json!(["changed"]);
+        changed.insert(PROFILE.into(), serde_json::to_vec(&bad)?);
+        assert!(inspect(&archive::pack(&changed)?).is_err());
+    }
+    let mut bad = clean;
+    bad.get_mut(archive::GCODE).unwrap()[1] = 0;
+    assert!(inspect(&archive::pack(&bad)?).is_err());
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn stock_fixture() -> Result<(archive::Files, [String; 1])> {
     let dir = PathBuf::from(env::var_os("BBL_PROFILES").context("set BBL_PROFILES")?);
     let tmp = tempfile::tempdir()?;
     let recipe: Recipe = serde_json::from_value(evaluate("recipe", &json!(["FFFFFF"]))?)?;
@@ -466,26 +500,5 @@ fn stock_archive_round_trip() -> Result<()> {
         (SETTINGS.into(),br#"<config><object/><plate><metadata key="gcode_file" value="Metadata/plate_1.gcode"/><model_instance/></plate></config>"#.to_vec()),
         ("Metadata/slice_info.config".into(),br##"<config><plate><metadata key="index" value="1"/><metadata key="printer_model_id" value=""/><metadata key="nozzle_diameters" value="0.6"/><metadata key="outside" value="false"/><metadata key="prediction" value="60"/><metadata key="weight" value="2.0"/><filament id="1" type="PLA" color="#FFFFFF" used_g="2.0"/></plate></config>"##.to_vec())]);
     let colors = ["FFFFFF".to_owned()];
-    let body = archive::prepare(&archive::pack(&f)?, &colors)?;
-    let inspect = |b: &[u8]| archive::inspect(b, "fixture", &json!([5, 5, 0.24]), &colors);
-    let job = inspect(&body)?;
-    assert_eq!(job["minutes"], 1);
-    let clean = archive::unpack(&body, true)?;
-    assert_eq!(clean[archive::GCODE], code);
-    for key in [
-        "nozzle_temperature",
-        "machine_start_gcode",
-        "layer_height",
-        "curr_bed_type",
-    ] {
-        let mut changed = clean.clone();
-        let mut bad = cfg.clone();
-        bad[key] = json!(["changed"]);
-        changed.insert(PROFILE.into(), serde_json::to_vec(&bad)?);
-        assert!(inspect(&archive::pack(&changed)?).is_err());
-    }
-    let mut bad = clean;
-    bad.get_mut(archive::GCODE).unwrap()[1] = 0;
-    assert!(inspect(&archive::pack(&bad)?).is_err());
-    Ok(())
+    Ok((f, colors))
 }

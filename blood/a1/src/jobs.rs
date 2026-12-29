@@ -204,19 +204,8 @@ fn colors(job: &V) -> Result<Vec<String>> {
         .collect()
 }
 fn mapping_arg(mapping: &V) -> Result<String> {
-    let a = mapping.as_array().context("AMS")?;
-    ensure!((1..=4).contains(&a.len()), "AMS");
-    let mut specs = vec![];
-    let mut used = std::collections::BTreeSet::new();
-    for (i, pair) in a.iter().enumerate() {
-        let slot = number(&pair[1])?;
-        ensure!(
-            pair[0] == i + 1 && (1..=4).contains(&slot) && used.insert(slot),
-            "AMS"
-        );
-        specs.push(format!("{}:{}", i + 1, slot - 1));
-    }
-    Ok(specs.join(","))
+    let bytes = engine("ams", &serde_json::to_vec(mapping)?).context("AMS")?;
+    Ok(String::from_utf8(bytes)?)
 }
 impl Hardware for Local {
     fn slice(&self, root: &Path, args: &[String]) -> Result<(V, Vec<u8>)> {

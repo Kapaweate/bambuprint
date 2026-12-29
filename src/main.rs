@@ -2,6 +2,8 @@
 mod out;
 mod agent;
 mod auth;
+#[path = "../blood/bridge.rs"]
+mod bridge;
 mod config;
 mod ffi;
 mod menu;
@@ -714,28 +716,32 @@ fn print_cmd(paths: &Paths, settings: &Settings, args: PrintArgs) -> Result<()> 
     }
 
     // 5. Map filaments to trays.
-    let pairs: Vec<(u32, print::Slot)> = if plate.filaments.is_empty() {
-        Vec::new()
-    } else if args.no_ams || (args.ams.is_none() && settings.ams_mode == AmsMode::External) {
-        plate
-            .filaments
-            .iter()
-            .map(|f| (f.id, print::Slot::External))
-            .collect()
-    } else if let Some(spec) = &args.ams {
-        print::parse_ams_spec(spec, &plate)?
-    } else if settings.ams_mode == AmsMode::Ask {
-        print::ask_map(&plate, report.as_ref())?
+    let (pairs, mapping) = if plate.filaments.is_empty() {
+        (Vec::new(), None)
     } else {
-        print::auto_map(
-            &plate,
-            report
-                .as_ref()
-                .expect("status is required for auto mapping"),
-        )?
+        let requested: Option<Vec<_>> =
+            if args.no_ams || (args.ams.is_none() && settings.ams_mode == AmsMode::External) {
+                Some(
+                    plate
+                        .filaments
+                        .iter()
+                        .map(|f| (f.id, print::Slot::External))
+                        .collect(),
+                )
+            } else if let Some(spec) = &args.ams {
+                Some(print::parse_ams_spec(spec, &plate)?)
+            } else if settings.ams_mode == AmsMode::Ask {
+                Some(print::ask_map(&plate, report.as_ref())?)
+            } else {
+                report
+                    .as_ref()
+                    .context("status is required for auto mapping")?;
+                None
+            };
+        let (pairs, mapping) =
+            print::build_mapping(&project, &plate, requested.as_deref(), report.as_ref())?;
+        (pairs, Some(mapping))
     };
-    let mapping = (!pairs.is_empty())
-        .then(|| print::build_mapping(&project, &plate, &pairs, report.as_ref()));
 
     let task_name = args.name.clone().unwrap_or_else(|| {
         let n = file

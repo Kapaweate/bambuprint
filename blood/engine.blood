@@ -20,6 +20,13 @@ pub fn a1_engine(operation:[u8],input:[u8],mut output:[u8]) -> u64 {
 }
 
 priv fn dispatch(op:str,raw:[u8]) -> str fails {std.Malformed,std.json.Bad} {
+    if op=="manual" {return explicit_slots(std.json.decode<Spec>(std.text.from_utf8_slice(raw)?)?)}
+    if op=="nearest" {return std.json.encode(nearest(std.json.decode<Materials>(std.text.from_utf8_slice(raw)?)?))}
+    if op=="mapping" || op=="automatic" {
+        let request=std.json.decode<Assignment>(std.text.from_utf8_slice(raw)?)?
+        return cloud_mapping(mut request,op=="automatic")
+    }
+    if op=="snapshot" && raw.len()<=1024 {return render(std.text.from_utf8_slice(raw)?,true,false)}
     if op=="requests" {return requests(std.text.from_utf8_slice(raw)?)}
     if op=="complete" && (complete_report(raw) ?? false) {return "OK"}
     if op=="dimensions" && raw.len()<=12582912 {return std.json.encode(dimensions(raw)?)}
@@ -27,6 +34,8 @@ priv fn dispatch(op:str,raw:[u8]) -> str fails {std.Malformed,std.json.Bad} {
         if toolpath(std.text.from_utf8_slice(raw)?,op!="commands",op=="multi") {return "OK"}
         return ""
     }
+    if op=="inspect" || op=="inspect_multi" {return inspect_program(std.text.from_utf8_slice(raw)?,op=="inspect_multi")}
+    if op=="ams" {return ams_argument(std.json.decode<Vec<Vec<u64>>>(std.text.from_utf8_slice(raw)?)?)}
     if op=="frame" && full_frame(raw) {return "OK"}
     if op=="gate" {return decision(std.json.decode<Gate>(std.text.from_utf8_slice(raw)?)?)}
     if op=="plan" {return std.json.encode(plan_colors(std.json.decode<Vec<str>>(std.text.from_utf8_slice(raw)?)?))}
@@ -34,6 +43,7 @@ priv fn dispatch(op:str,raw:[u8]) -> str fails {std.Malformed,std.json.Bad} {
     if op=="live" {return live(raw)?}
     if op=="recipe" {return recipe(std.json.decode<Vec<str>>(std.text.from_utf8_slice(raw)?)?)}
     if op=="profile" && profile(raw)? {return "OK"}
+    if op=="estimate" {return estimate(std.json.decode<StudioPlate>(std.text.from_utf8_slice(raw)?)?)}
     if op=="plate" && plate_ok(std.json.decode<PlateSummary>(std.text.from_utf8_slice(raw)?)?) {return "OK"}
     ""
 }

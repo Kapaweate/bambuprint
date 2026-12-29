@@ -1,10 +1,12 @@
 //! Sending a sliced project to a cloud printer through the plugin's `start_print`.
 
 use crate::agent::{Agent, Event};
+use crate::bridge::{engine, evaluate};
 use crate::ffi::BpPrintParams;
 use crate::printers::Printer;
 use crate::threemf::{Plate, Project};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::ffi::CString;
 use std::path::Path;
@@ -24,19 +26,6 @@ pub enum Slot {
 }
 
 impl Slot {
-    fn parse(s: &str) -> Result<Slot> {
-        let s = s.trim();
-        if s.eq_ignore_ascii_case("ext") || s.eq_ignore_ascii_case("external") {
-            return Ok(Slot::External);
-        }
-        match s.parse::<i32>() {
-            Ok(n) if (0..=15).contains(&n) || (128..=135).contains(&n) => Ok(Slot::Ams(n)),
-            _ => bail!(
-                "invalid AMS slot {s:?}: use 0-15 (AMS unit*4 + tray), 128-135 (AMS HT) or \"ext\""
-            ),
-        }
-    }
-
     pub fn describe(self) -> String {
         match self {
             Slot::External => "External spool".into(),
@@ -51,56 +40,31 @@ impl Slot {
             Slot::External => EXTERNAL_TRAY,
         }
     }
-
-    fn ams_and_slot(self) -> (i32, i32) {
-        match self {
-            Slot::Ams(n) if n >= 128 => (n, 0),
-            Slot::Ams(n) => (n / 4, n % 4),
-            Slot::External => (EXTERNAL_TRAY, 0),
-        }
-    }
 }
 
-/// Parses `--ams`: either a list in the plate's filament order (`0,2,ext`)
-/// or explicit `filament:slot` pairs (`1:0,3:ext`). Returns (filament id, slot) pairs.
-pub fn parse_ams_spec(spec: &str, plate: &Plate) -> Result<Vec<(u32, Slot)>> {
-    let parts: Vec<&str> = spec
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if parts.iter().any(|p| p.contains(':') || p.contains('=')) {
-        return parts
-            .iter()
-            .map(|p| {
-                let (f, s) = p.split_once([':', '=']).ok_or_else(|| {
-                    anyhow::anyhow!("mix of plain and filament:slot entries in --ams")
-                })?;
-                let id: u32 = f
-                    .trim()
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("bad filament number {f:?} in --ams"))?;
-                if !plate.filaments.iter().any(|x| x.id == id) {
-                    bail!("filament {id} is not used on plate {}", plate.index);
-                }
-                Ok((id, Slot::parse(s)?))
-            })
-            .collect();
-    }
-    if parts.len() != plate.filaments.len() {
-        bail!(
-            "plate {} uses {} filament(s) but --ams lists {} slot(s)",
-            plate.index,
-            plate.filaments.len(),
-            parts.len()
-        );
-    }
-    plate
-        .filaments
-        .iter()
-        .zip(parts)
-        .map(|(f, s)| Ok((f.id, Slot::parse(s)?)))
+fn pairs_from_engine(v: Value) -> Result<Vec<(u32, Slot)>> {
+    let values: Vec<(u32, i32)> = serde_json::from_value(v)?;
+    values
+        .into_iter()
+        .map(|(id, n)| {
+            ensure!((0..=EXTERNAL_TRAY).contains(&n), "invalid slot");
+            Ok((
+                id,
+                if n == EXTERNAL_TRAY {
+                    Slot::External
+                } else {
+                    Slot::Ams(n)
+                },
+            ))
+        })
         .collect()
+}
+
+pub fn parse_ams_spec(spec: &str, plate: &Plate) -> Result<Vec<(u32, Slot)>> {
+    let ids: Vec<_> = plate.filaments.iter().map(|f| f.id).collect();
+    let result=evaluate("manual",&json!({"spec":spec,"ids":ids}))
+        .with_context(||format!("invalid --ams for plate {}. Use one slot per filament or filament:slot pairs with 0-15, 128-135 or ext",plate.index))?;
+    pairs_from_engine(result)
 }
 
 /// A tray as reported by the printer.
@@ -203,59 +167,88 @@ pub fn trays(report: &Map<String, Value>) -> Vec<Tray> {
     out
 }
 
-fn rgb(c: &str) -> Option<(i32, i32, i32)> {
-    let h = c.trim_start_matches('#');
-    if h.len() < 6 {
-        return None;
-    }
-    let p = |i: usize| i32::from_str_radix(&h[i..i + 2], 16).ok();
-    Some((p(0)?, p(2)?, p(4)?))
+#[derive(Serialize)]
+struct Material<'a> {
+    id: i64,
+    kind: &'a str,
+    color: &'a str,
+}
+#[derive(Serialize)]
+struct Materials<'a> {
+    filaments: Vec<Material<'a>>,
+    trays: Vec<Material<'a>>,
+}
+#[derive(Serialize)]
+struct Assignment<'a> {
+    count: usize,
+    materials: Materials<'a>,
+    pairs: Vec<(u32, i32)>,
+}
+#[derive(Deserialize)]
+struct Response {
+    pairs: Value,
+    legacy: String,
+    addresses: String,
+    info: String,
+    use_ams: bool,
 }
 
-fn color_distance(a: &str, b: &str) -> i32 {
-    match (rgb(a), rgb(b)) {
-        (Some((r1, g1, b1)), Some((r2, g2, b2))) => {
-            (r1 - r2).pow(2) + (g1 - g2).pow(2) + (b1 - b2).pow(2)
-        }
-        _ => i32::MAX / 2,
+fn materials<'a>(plate: &'a Plate, loaded: &'a [Tray]) -> Materials<'a> {
+    Materials {
+        filaments: plate
+            .filaments
+            .iter()
+            .map(|f| Material {
+                id: f.id.into(),
+                kind: &f.kind,
+                color: &f.color,
+            })
+            .collect(),
+        trays: loaded
+            .iter()
+            .map(|t| Material {
+                id: t.slot.tray_id().into(),
+                kind: &t.kind,
+                color: &t.color,
+            })
+            .collect(),
     }
 }
 
-/// Matches each filament on the plate to a loaded tray of the same material, closest colour first.
 pub fn auto_map(plate: &Plate, report: &Map<String, Value>) -> Result<Vec<(u32, Slot)>> {
     let loaded = trays(report);
-    let mut used: Vec<Slot> = Vec::new();
-    let mut out = Vec::new();
-    for f in &plate.filaments {
-        let best = loaded
+    let input = serde_json::to_vec(&materials(plate, &loaded))?;
+    checked_pairs(
+        plate,
+        &loaded,
+        serde_json::from_slice(&engine("nearest", &input)?)?,
+    )
+}
+
+fn checked_pairs(plate: &Plate, loaded: &[Tray], result: Value) -> Result<Vec<(u32, Slot)>> {
+    let pairs = pairs_from_engine(result)?;
+    if let Some(f) = plate.filaments.get(pairs.len()) {
+        let have: Vec<String> = loaded
             .iter()
-            .filter(|t| t.kind.eq_ignore_ascii_case(&f.kind) && !used.contains(&t.slot))
-            .min_by_key(|t| color_distance(&f.color, &t.color));
-        match best {
-            Some(t) => {
-                used.push(t.slot);
-                out.push((f.id, t.slot));
+            .map(|t| format!("{} {}", t.kind, t.color))
+            .collect();
+        bail!(
+            "no loaded tray matches filament {} ({} {}). Loaded: {}. Pick slots yourself with --ams (see bambuprint status).",
+            f.id,
+            f.kind,
+            f.color,
+            if have.is_empty() {
+                "nothing".into()
+            } else {
+                have.join(", ")
             }
-            None => {
-                let have: Vec<String> = loaded
-                    .iter()
-                    .map(|t| format!("{} {}", t.kind, t.color))
-                    .collect();
-                bail!(
-                    "no loaded tray matches filament {} ({} {}). Loaded: {}.\nPick slots yourself with --ams (see `bambuprint status`).",
-                    f.id,
-                    f.kind,
-                    f.color,
-                    if have.is_empty() {
-                        "nothing".into()
-                    } else {
-                        have.join(", ")
-                    }
-                );
-            }
-        }
+        );
     }
-    Ok(out)
+    ensure!(
+        pairs.len() == plate.filaments.len(),
+        "inconsistent tray mapping"
+    );
+    Ok(pairs)
 }
 
 /// Asks, filament by filament, which loaded tray to use. The automatic match is the default.
@@ -297,67 +290,48 @@ pub struct Mapping {
     pub use_ams: bool,
 }
 
-/// Serializes a filament→slot mapping the way Bambu Studio sends it.
+pub type Selection = (Vec<(u32, Slot)>, Mapping);
+
+// In auto mode select the trays and build all three plugin arrays with one
+// crossing. Manual and interactive modes supply their own selection.
 pub fn build_mapping(
     project: &Project,
     plate: &Plate,
-    pairs: &[(u32, Slot)],
+    pairs: Option<&[(u32, Slot)]>,
     report: Option<&Map<String, Value>>,
-) -> Mapping {
+) -> Result<Selection> {
     let loaded = report.map(trays).unwrap_or_default();
-    let count = project
-        .filament_count
-        .max(pairs.iter().map(|(id, _)| *id as usize).max().unwrap_or(0));
-    let mut v0 = Vec::new();
-    let mut v1 = Vec::new();
-    let mut info = Vec::new();
-    for idx in 0..count {
-        let id = idx as u32 + 1;
-        match pairs.iter().find(|(f, _)| *f == id) {
-            Some((_, slot)) => {
-                let fil = plate.filaments.iter().find(|f| f.id == id);
-                let target = loaded
-                    .iter()
-                    .find(|t| t.slot == *slot)
-                    .map(|t| t.color.clone())
-                    .unwrap_or_default();
-                let (ams, s) = slot.ams_and_slot();
-                v0.push(if *slot == Slot::External {
-                    -1
-                } else {
-                    slot.tray_id()
-                });
-                v1.push(json!({ "ams_id": ams, "slot_id": s }));
-                info.push(json!({
-                    "ams": slot.tray_id(),
-                    "sourceColor": fil.map(|f| color8(&f.color)).unwrap_or_default(),
-                    "targetColor": target,
-                    "filamentId": "",
-                    "filamentType": fil.map(|f| f.kind.clone()).unwrap_or_default(),
-                    "nozzleId": 0,
-                }));
-            }
-            None => {
-                v0.push(-1);
-                v1.push(json!({ "ams_id": 255, "slot_id": 255 }));
-                info.push(
-                    json!({ "ams": -1, "targetColor": "", "filamentId": "", "filamentType": "" }),
-                );
-            }
-        }
-    }
-    Mapping {
-        ams_mapping: Value::from(v0).to_string(),
-        ams_mapping2: Value::from(v1).to_string(),
-        ams_mapping_info: Value::from(info).to_string(),
-        use_ams: pairs.iter().any(|(_, s)| *s != Slot::External),
-    }
-}
-
-/// "#RRGGBB" -> "RRGGBBFF", the form the printer uses.
-fn color8(c: &str) -> String {
-    let h = c.trim_start_matches('#').to_uppercase();
-    if h.len() == 6 { format!("{h}FF") } else { h }
+    let request = Assignment {
+        count: project.filament_count,
+        materials: materials(plate, &loaded),
+        pairs: pairs
+            .unwrap_or_default()
+            .iter()
+            .map(|(id, s)| (*id, s.tray_id()))
+            .collect(),
+    };
+    let op = if pairs.is_some() {
+        "mapping"
+    } else {
+        "automatic"
+    };
+    let reply: Response = serde_json::from_slice(&engine(op, &serde_json::to_vec(&request)?)?)?;
+    let chosen = if let Some(requested) = pairs {
+        let actual = pairs_from_engine(reply.pairs)?;
+        ensure!(requested == actual, "sender slot selection changed");
+        actual
+    } else {
+        checked_pairs(plate, &loaded, reply.pairs)?
+    };
+    Ok((
+        chosen,
+        Mapping {
+            ams_mapping: reply.legacy,
+            ams_mapping2: reply.addresses,
+            ams_mapping_info: reply.info,
+            use_ams: reply.use_ams,
+        },
+    ))
 }
 
 pub struct PrintRequest<'a> {
@@ -595,17 +569,93 @@ mod tests {
             filament_count: 4,
             ..Default::default()
         };
-        let m = build_mapping(
+        let (_, m) = build_mapping(
             &project,
             &plate(),
-            &[(1, Slot::Ams(5)), (3, Slot::External)],
+            Some(&[(1, Slot::Ams(5)), (3, Slot::External)]),
             None,
-        );
+        )
+        .unwrap();
         assert_eq!(m.ams_mapping, "[5,-1,-1,-1]");
         let v1: Value = serde_json::from_str(&m.ams_mapping2).unwrap();
         assert_eq!(v1[0], json!({"ams_id": 1, "slot_id": 1}));
         assert_eq!(v1[1], json!({"ams_id": 255, "slot_id": 255}));
         assert_eq!(v1[2], json!({"ams_id": 254, "slot_id": 0}));
         assert!(m.use_ams);
+    }
+
+    #[test]
+    #[ignore = "offline performance comparison"]
+    fn mapping_benchmark() {
+        let project = Project {
+            filament_count: 4,
+            ..Default::default()
+        };
+        let p = plate();
+        let report = json!({"ams":{"ams":[{"id":"0","tray":[
+           {"id":"0","tray_type":p.filaments[0].kind,"tray_color":"FF0000FF"},
+           {"id":"1","tray_type":p.filaments[1].kind,"tray_color":"00FF00FF"},
+           {"id":"2","tray_type":p.filaments[0].kind,"tray_color":"888888FF"},
+           {"id":"3","tray_type":p.filaments[1].kind,"tray_color":"FFFFFFFF"}]}]}});
+        let r = report.as_object().unwrap();
+        let one = || {
+            let (_, m) = build_mapping(&project, &p, None, Some(std::hint::black_box(r))).unwrap();
+            std::hint::black_box((m.ams_mapping, m.ams_mapping2, m.ams_mapping_info, m.use_ams))
+        };
+        let expected = one();
+        println!("REFERENCE,{expected:?}");
+        for i in 0..6 {
+            let start = std::time::Instant::now();
+            for _ in 0..1000 {
+                assert_eq!(one(), expected);
+            }
+            if i > 0 {
+                println!(
+                    "TRIAL,auto_map_and_encode,2,{}",
+                    start.elapsed().as_nanos() / 1000
+                );
+            }
+        }
+    }
+    #[test]
+    fn sender_routing_matches_the_requested_trays() {
+        let project = Project {
+            filament_count: 4,
+            ..Default::default()
+        };
+        let p = plate();
+        for s in (0..=15).chain(128..=135) {
+            let spec = format!("1:{s},3:EXT");
+            let pairs = parse_ams_spec(&spec, &p).unwrap();
+            let (_, mapping) = build_mapping(&project, &p, Some(&pairs), None).unwrap();
+            let a: Value = serde_json::from_str(&mapping.ams_mapping).unwrap();
+            let b: Value = serde_json::from_str(&mapping.ams_mapping2).unwrap();
+            let info: Value = serde_json::from_str(&mapping.ams_mapping_info).unwrap();
+            assert_eq!(a, json!([s, -1, -1, -1]));
+            assert_eq!(b[0]["ams_id"], if s >= 128 { s } else { s / 4 });
+            assert_eq!(b[0]["slot_id"], if s >= 128 { 0 } else { s % 4 });
+            assert_eq!(info[0]["ams"], s);
+            assert_eq!(info[2]["ams"], 254);
+            assert_eq!(info[1]["ams"], -1);
+        }
+        let empty = Map::new();
+        assert!(build_mapping(&project, &p, None, Some(&empty)).is_err());
+        let ext = [(1, Slot::External), (3, Slot::External)];
+        let (_, m) = build_mapping(&project, &p, Some(&ext), None).unwrap();
+        assert!(!m.use_ams);
+    }
+
+    #[test]
+    fn duplicate_color_nearest_match_never_reuses_a_tray() {
+        let mut p = plate();
+        p.filaments[1].kind = p.filaments[0].kind.clone();
+        let r = json!({"ams":{"ams":[{"id":"0","tray":[{"id":"0","tray_type":p.filaments[0].kind,"tray_color":"FFFFFF00"}]}]}});
+        assert!(auto_map(&p, r.as_object().unwrap()).is_err());
+        let text = "PLA \"A\" \\ B";
+        p.filaments[0].kind = text.into();
+        let (_, m) =
+            build_mapping(&Project::default(), &p, Some(&[(1, Slot::Ams(0))]), None).unwrap();
+        let info: Value = serde_json::from_str(&m.ams_mapping_info).unwrap();
+        assert_eq!(info[0]["filamentType"], text);
     }
 }

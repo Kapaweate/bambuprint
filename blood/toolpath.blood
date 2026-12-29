@@ -162,6 +162,11 @@ fn motion(words:Vec<str>,mut m:MoveXY) -> bool {
 // Validate motion, heater sequences and first-layer part/tower clearance in one pass.
 // Only the internal command tests omit placement. Production always checks placement.
 priv fn toolpath(text:str,placement:bool,multi:bool) -> bool {
+    let a=new_scan(false)
+    scan_program(text,placement,multi,mut a)
+}
+
+priv fn scan_program(text:str,placement:bool,multi:bool,mut scan:Scan) -> bool {
     let bed_off=false
     let nozzle_off=false
     let heated_bed=false
@@ -182,6 +187,7 @@ priv fn toolpath(text:str,placement:bool,multi:bool) -> bool {
         let n=if line.ends_with("\r") {line.len()-1} else {line.len()}
         if line[0..n].contains("\r") { return false }
         if line.starts_with(";") {
+            if scan.required && !metadata_line(line[0..n],mut scan) {return false}
             if line.starts_with("; CHANGE_LAYER") { layer+=1 }
             if line.starts_with("; MACHINE_END_GCODE_START") { layer=2 }
             if layer==1 {
@@ -218,6 +224,13 @@ priv fn toolpath(text:str,placement:bool,multi:bool) -> bool {
         }
         let params=std.text.join(words.slice(1,words.len())," ")
         if !allowed(op,params,words) {return false}
+        if scan.required && op=="M620" && params.ends_with("A") {
+            // The opcode allowlist limits these to S0A through S3A.
+            if !line.starts_with("M620 S") || params.len()!=3 {return false}
+            let id=params.byte(1).to_u64()-48
+            if id>=4 {return false}
+            scan.selected=scan.selected | (1 << id)
+        }
         if op=="M104" || op=="M109" {
             nozzle_off=words[1]=="S0"
             if words[1]=="S220" {heated_pla=true}

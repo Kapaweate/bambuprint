@@ -1,0 +1,152 @@
+namespace panel
+
+// General cloud sender. This is deliberately separate from the A1 approval
+// path, which requires an exact, unique PLA match and never uses nearest RGB.
+@derive(std.Json)
+struct Material { id:u64, kind:str, color:str }
+@derive(std.Json)
+struct Materials { filaments:Vec<Material>, trays:Vec<Material> }
+@derive(std.Json)
+struct Spec { ids:Vec<u64>, spec:str }
+@derive(std.Json)
+struct Assignment { materials:Materials, count:u64, pairs:Vec<Vec<u64>> }
+@derive(std.Json, Copy)
+struct Address { ams_id:u64, slot_id:u64 }
+@derive(std.Json)
+struct CloudMapping { pairs:Vec<Vec<u64>>, legacy:str, addresses:str, info:str, use_ams:bool }
+
+fn slot_number(s:str) -> u64 {
+    let key=std.text.ascii_lower_str(s.trim())
+    if key=="ext" || key=="external" {return 254}
+    let n=std.num.parse_u64(key) ?? 255
+    if n<16 || (n>=128 && n<=135) {return n}
+    255
+}
+
+fn explicit_slots(spec:Spec) -> str {
+    let pairs:Vec<Vec<u64>>=[]
+    let explicit=spec.spec.contains(":") || spec.spec.contains("=")
+    for part in spec.spec.split(",") {
+        let entry=part.trim()
+        if entry.is_empty() {continue}
+        let id:u64=0
+        let slot:u64=255
+        if explicit {
+            let sep=entry.find(":") ?? (entry.find("=") ?? entry.len())
+            if sep==entry.len() {return ""}
+            let index=std.num.parse_u64(entry[0..sep].trim()) ?? 4294967296
+            if !spec.ids.contains(index) {return ""}
+            id=index
+            slot=slot_number(entry[sep+1..entry.len()])
+        } else {
+            if pairs.len()>=spec.ids.len() {return ""}
+            id=spec.ids[pairs.len()]
+            slot=slot_number(entry)
+        }
+        if slot==255 {return ""}
+        pairs.push([id,slot])
+    }
+    if !explicit && pairs.len()!=spec.ids.len() {return ""}
+    std.json.encode(pairs)
+}
+
+fn without_hashes(c:str) -> str {
+    let i:u64=0
+    while i<c.len() && c.byte(i)==35 {i+=1}
+    c[i..c.len()].clone()
+}
+
+fn distance(a:str,b:str) -> i64 {
+    let x=without_hashes(a)
+    let y=without_hashes(b)
+    if x.len()<6 || y.len()<6 {return 1073741823}
+    let result:i64=0
+    let channel:i64=0
+    for i in 0..6 {
+        let l=std.text.ascii_lower(x.byte(i)).to_i64()
+        let r=std.text.ascii_lower(y.byte(i)).to_i64()
+        if !std.text.is_ascii_hexdigit(x.byte(i)) || !std.text.is_ascii_hexdigit(y.byte(i)) {return 1073741823}
+        let d=(if l>=97 {l-87} else {l-48})-(if r>=97 {r-87} else {r-48})
+        channel=channel*16+d
+        if i%2==1 {
+            result+=channel*channel
+            channel=0
+        }
+    }
+    result
+}
+
+fn nearest(m:Materials) -> Vec<Vec<u64>> {
+    let pairs:Vec<Vec<u64>>=[]
+    let used=Set.new<u64>()
+    for f in m.filaments {
+        let best:u64=255
+        let score:i64=1073741824
+        let material=std.text.ascii_lower_str(f.kind)
+        for t in m.trays {
+            if used.contains(t.id) || std.text.ascii_lower_str(t.kind)!=material {continue}
+            let delta=distance(f.color,t.color)
+            if delta<score {
+                score=delta
+                best=t.id
+            }
+        }
+        if best==255 {break}
+        used.insert(best)
+        pairs.push([f.id,best])
+    }
+    move pairs
+}
+
+fn cloud_mapping(mut a:Assignment,automatic:bool) -> str {
+    if automatic {a.pairs=nearest(a.materials)}
+    let count=a.count
+    for pair in a.pairs {
+        if pair.len()!=2 || pair[1]>=255 {return ""}
+        if pair[0]>count {count=pair[0]}
+    }
+    // Limit work before allocating a vector from an untrusted project index.
+    if count>4096 {return ""}
+    let legacy:Vec<i64>=[]
+    let addresses:Vec<Address>=[]
+    let info:Vec<str>=[]
+    let use_ams=false
+    for pair in a.pairs {if pair[1]!=254 {use_ams=true}}
+    for i in 0..count {
+        let slot:u64=255
+        for pair in a.pairs {if pair[0]==i+1 {
+            slot=pair[1]
+            break
+        }}
+        if slot==255 {
+            legacy.push(-1)
+            addresses.push(Address {ams_id:255,slot_id:255})
+            info.push("{\"ams\":-1,\"filamentId\":\"\",\"filamentType\":\"\",\"targetColor\":\"\"}")
+            continue
+        }
+        legacy.push(if slot==254 {-1} else {slot.to_i64()})
+        let unit=if slot>=128 {slot} else {slot/4}
+        let tray=if slot>=128 {0} else {slot%4}
+        addresses.push(Address {ams_id:unit,slot_id:tray})
+        let source=""
+        let kind=""
+        let target=""
+        for f in a.materials.filaments {
+            if f.id==i+1 {
+                source=std.text.ascii_upper_str(without_hashes(f.color))
+                if source.len()==6 {source="${source}FF"}
+                kind=f.kind.clone()
+                break
+            }
+        }
+        for t in a.materials.trays {if t.id==slot {
+            target=t.color.clone()
+            break
+        }}
+        // Encode every variable string with the JSON encoder. The plugin
+        // distinguishes absent fields on unused slots from empty strings.
+        info.push("{\"ams\":$slot,\"filamentId\":\"\",\"filamentType\":${std.json.encode(kind)},\"nozzleId\":0,\"sourceColor\":${std.json.encode(source)},\"targetColor\":${std.json.encode(target)}}")
+    }
+    std.json.encode(CloudMapping {pairs:a.pairs.clone(),legacy:std.json.encode(legacy),addresses:std.json.encode(addresses),
+        info:"[${std.text.join(info,",")}]",use_ams})
+}
