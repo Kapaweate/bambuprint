@@ -1,0 +1,19 @@
+[package]
+name = "a1"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+libc = "0.2"
+openssl = "0.10"
+regex = "1"
+rpassword = "7"
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+tempfile = "3"
+uuid = {version="1",features=["v4"]}
+xmltree = "0.12"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+wait-timeout = "0.2"

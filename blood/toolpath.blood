@@ -1,0 +1,234 @@
+namespace panel
+
+fn digits(s: str, lo: u64, hi: u64) -> bool {
+    if s.len()<lo || s.len()>hi { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+// Only ASCII tokens reach the numeric scanner. Number bounds are independent
+// of float parsing, so exponents, repeated signs and control bytes cannot pass.
+priv fn decimal_ok(s: str, whole: u64, fraction: u64, leading_dot: bool, signed: bool) -> bool {
+    let i:u64=0
+    if signed && s.starts_with("-") { i=1 }
+    let start=i
+    while i<s.len() && std.text.is_ascii_digit(s.byte(i)) { i+=1 }
+    if i-start>whole || (i==start && !leading_dot) { return false }
+    if i==s.len() { return i>start }
+    if s.byte(i)!=46 { return false }
+    digits(s[i+1..s.len()],1,fraction)
+}
+
+fn action(p: str) -> bool {
+    if p.starts_with("gcode_claim_action : ") { return digits(p[21..p.len()],1,2) }
+    if p.starts_with("judge_flag ") {
+        if p.len()<12 || p.len()>61 { return false }
+        for i in 11..p.len() {
+            let c=p.byte(i)
+            if !(std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) || c==95) { return false }
+        }
+        return true
+    }
+    p=="judge_last_extrude_cali_success" || p=="set_filament_type:PLA" ||
+    p=="set_filament_type:UNKNOWN" || p=="set_gcode_claim_speed_level : 0"
+}
+
+fn allowed(op: str, p: str, words: Vec<str>) -> bool {
+    if op=="M104" { return p=="S0" || p=="S140" || p=="S170" || p=="S220" }
+    if op=="M109" { return p=="S140" || p=="S170" || p=="S220" || p=="S220 H300" || p=="S240" || p=="S25 H140" }
+    if op=="M140" { return p=="S0" || p=="S65" }
+    if op=="M190" { return p=="S65" }
+    if op=="M620.1" { return p=="E F523.843 T220" || p=="E F523.843 T240" }
+    if op=="M620" { return p=="M" || p=="S0A" || p=="S1A" || p=="S255" || p=="S2A" || p=="S3A" }
+    if op=="M621" { return p=="S0A" || p=="S1A" || p=="S255" || p=="S2A" || p=="S3A" }
+    if op=="M220" { return p=="B" || p=="R" || p=="S100" }
+    if op=="M221" { return p=="S100" }
+    if op=="M211" { return p=="R" || p=="S" || p=="X0 Y0 Z0" }
+    if op=="M412" { return p=="S1" }
+    if op=="M17" { return p=="" || p=="D" || p=="E0.3" || p=="R" || p=="S" || p=="X0.65 Y1.2 Z0.6" || p=="Z0.3" || p=="Z0.4" }
+    if op=="G28" { return p=="" || p=="X" || p=="Z P0 T140" || p=="Z P0 T300" }
+    if op=="G4" { return p=="S0" }
+    if op=="M500" { return p=="" }
+    if op=="M203" { return p=="X500 Y500 Z30 E30" }
+    if op=="M201" { return p=="X6000 Y6000 Z1500 E5000" }
+    if op=="G29.1" { return p=="Z-0.02" }
+    if op=="G92" { return p=="E0" }
+    let generic: Vec<str> = ["G17","G21","G2814","G29","G29.2","G29.4","G380","G39","G39.3","G39.4","G392","G90","G91","M1003","M1004","M1007","M106","M18","M201.2","M204","M205","M400","M620.11","M620.3","M622","M622.1","M623","M628","M629","M630","M73","M73.2","M83","M900","M960","M970.2","M970.3","M971","M974","M975","M981","M982.2","M983","M9833","M9833.2","M984","M991","T0","T1","T1000","T2","T255","T3"]
+    if op=="M1002" { return action(p) }
+    if op=="M620.10" {
+        return p=="A0 F523.843" || (words.len()==6 && words[1]=="A1" && words[2]=="F523.843" &&
+            words[3].starts_with("L") && decimal_ok(words[3][1..words[3].len()],3,8,false,false) &&
+            words[4]=="H0.6" && words[5]=="T240")
+    }
+    if op=="M1006" {
+        if words.len()<2 { return false }
+        for i in 1..words.len() {
+            let key=words[i][0..1]
+            let v=words[i][1..words[i].len()]
+            if !("ABCDEFLMNSWP".contains(key)) ||
+               !(digits(v,0,2) || ("BLMN".contains(key) && v=="100")) { return false }
+        }
+        return true
+    }
+    if !generic.contains(op) { return false }
+    for i in 1..words.len() {
+        let w=words[i]
+        if !"ABCDEFHIJKLOPQRSTUVWXYZ".contains(w[0..1]) { return false }
+        if w.len()==1 { continue }
+        let end=if w.ends_with("A") { w.len()-1 } else { w.len() }
+        if !decimal_ok(w[1..end],7,10,false,true) { return false }
+    }
+    true
+}
+
+@derive(Copy)
+struct Extent { xmin:f64, xmax:f64, ymin:f64, ymax:f64, seen:bool }
+
+fn empty_extent() -> Extent {
+    Extent { xmin:300.0,xmax:-100.0,ymin:300.0,ymax:-100.0,seen:false }
+}
+
+fn include_xy(mut b: Extent, x:f64,y:f64) {
+    b.seen=true
+    if x<b.xmin {b.xmin=x}
+    if x>b.xmax {b.xmax=x}
+    if y<b.ymin {b.ymin=y}
+    if y>b.ymax {b.ymax=y}
+}
+
+fn in_bed(b:Extent, margin:f64) -> bool {
+    !b.seen || (b.xmin>=margin && b.xmax<=256.0-margin && b.ymin>=margin && b.ymax<=256.0-margin)
+}
+
+fn separated(a:Extent,b:Extent,width:f64) -> bool {
+    let dx=std.num.max(0.0,std.num.max(a.xmin-b.xmax,b.xmin-a.xmax))
+    let dy=std.num.max(0.0,std.num.max(a.ymin-b.ymax,b.ymin-a.ymax))
+    dx.hypot(dy)>width
+}
+
+@derive(Copy)
+struct MoveXY { x:f64,y:f64,i:f64,j:f64,e:f64,center:bool }
+
+fn trace_path(mut bounds:Extent,x:f64,y:f64,m:MoveXY,op:str) -> bool {
+    if x == -999.0 || y == -999.0 || m.x == -999.0 || m.y == -999.0 { return false }
+    include_xy(mut bounds,x,y)
+    include_xy(mut bounds,m.x,m.y)
+    if op=="G2" || op=="G3" {
+        if !m.center { return false }
+        let cx=x+m.i
+        let cy=y+m.j
+        let a=(y-cy).atan2(x-cx)
+        let b=(m.y-cy).atan2(m.x-cx)
+        let r=std.num.max((x-cx).hypot(y-cy),(m.x-cx).hypot(m.y-cy))
+        let sign:f64=if op=="G3" { 1.0 } else { -1.0 }
+        let tau=6.283185307179586
+        for k in 0..4 {
+            let theta=k.to_f64()*tau/4.0
+            if (x==m.x && y==m.y) || (sign*(theta-a)).rem_euclid(tau)<=(sign*(b-a)).rem_euclid(tau)+0.00000001 {
+                include_xy(mut bounds,cx+r*theta.cos(),cy+r*theta.sin())
+            }
+        }
+    }
+    true
+}
+
+fn motion(words:Vec<str>,mut m:MoveXY) -> bool {
+    let seen:u64=0
+    for i in 1..words.len() {
+        let w=words[i]
+        let k=w.byte(0)
+        if k<65 || k>90 { return false }
+        let bit:u64=1 << (k-65).to_u64()
+        if (seen & bit)!=0 { return false }
+        seen=seen | bit
+        let raw=w[1..w.len()]
+        if !decimal_ok(raw,6,10,true,true) { return false }
+        let .Ok(v) = try std.num.parse_f64(raw) else { return false }
+        if k==88 { if v< -49.0 || v>268.0 {return false}; m.x=v }
+        else if k==89 { if v< -1.0 || v>265.0 {return false}; m.y=v }
+        else if k==90 { if v< -6.0 || v>260.0 {return false} }
+        else if k==69 { if v< -20.0 || v>120.0 {return false}; m.e=v }
+        else if k==70 { if v<0.0 || v>42000.0 {return false} }
+        else if k==80 { if v<0.0 || v>50.0 {return false} }
+        else if k==73 { m.i=v; m.center=true }
+        else if k==74 { m.j=v; m.center=true }
+        else if k!=82 { return false }
+    }
+    true
+}
+
+// Validate motion, heater sequences and first-layer part/tower clearance in one pass.
+// Only the internal command tests omit placement. Production always checks placement.
+priv fn toolpath(text:str,placement:bool,multi:bool) -> bool {
+    let bed_off=false
+    let nozzle_off=false
+    let heated_bed=false
+    let heated_pla=false
+    let part=empty_extent()
+    let tower=empty_extent()
+    let width=1.0
+    let layer:u64=0
+    let feature=""
+    let x = -999.0
+    let y = -999.0
+    let at:u64=0
+    while at<text.len() {
+        let end=text.find_from("\n",at) ?? text.len()
+        let line=text[at..end]
+        at=end+1
+        if line.contains("\x00") { return false }
+        let n=if line.ends_with("\r") {line.len()-1} else {line.len()}
+        if line[0..n].contains("\r") { return false }
+        if line.starts_with(";") {
+            if line.starts_with("; CHANGE_LAYER") { layer+=1 }
+            if line.starts_with("; MACHINE_END_GCODE_START") { layer=2 }
+            if layer==1 {
+                if line.starts_with("; FEATURE:") { feature=line[10..n].trim() }
+                if line.starts_with("; LINE_WIDTH: ") {
+                    let .Ok(w)=try std.num.parse_f64(line[14..n].trim()) else {return false}
+                    if !w.is_finite() {return false}
+                    if w>width {width=w}
+                }
+            }
+            continue
+        }
+        let stop=line.find(";") ?? n
+        for i in 0..stop { if line.byte(i)>127 {return false} }
+        let raw=line[0..stop].trim()
+        if raw.is_empty() { continue }
+        if raw.len()>192 { return false }
+        let words=raw.split_whitespace()
+        if words.is_empty() {return false}
+        let op=words[0]
+        if op=="G0" || op=="G1" || op=="G2" || op=="G3" {
+            let m=MoveXY {x,y,i:0.0,j:0.0,e:0.0,center:false}
+            if !motion(words,mut m) { return false }
+            if placement && layer==1 {
+                if feature!="" && feature!="Custom" && m.e>0.0 && (x!=m.x || y!=m.y || op=="G2" || op=="G3") {
+                    if feature=="Prime tower" {
+                        if !trace_path(mut tower,x,y,m,op) {return false}
+                    } else if !trace_path(mut part,x,y,m,op) {return false}
+                }
+                x=m.x
+                y=m.y
+            }
+            continue
+        }
+        let params=std.text.join(words.slice(1,words.len())," ")
+        if !allowed(op,params,words) {return false}
+        if op=="M104" || op=="M109" {
+            nozzle_off=words[1]=="S0"
+            if words[1]=="S220" {heated_pla=true}
+        }
+        if op=="M140" || op=="M190" {
+            bed_off=words[1]=="S0"
+            if words[1]=="S65" {heated_bed=true}
+        }
+    }
+    if !bed_off || !nozzle_off || !heated_bed || !heated_pla {return false}
+    if !placement {return true}
+    part.seen && (!multi || tower.seen) && in_bed(part,width/2.0) && in_bed(tower,width/2.0) &&
+        (!tower.seen || separated(part,tower,width))
+}

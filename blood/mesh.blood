@@ -1,0 +1,131 @@
+namespace panel
+
+// Input is geometry only. Drop source headers, normals and attribute bytes.
+@derive(Copy)
+struct Point { x: f64, y: f64, z: f64 }
+
+fn vertex(raw: [u8], off: u64) -> Point {
+    Point {
+        x: std.f32.from_bits(std.bytes.load_u32_le(raw,off)).to_f64(),
+        y: std.f32.from_bits(std.bytes.load_u32_le(raw,off+4)).to_f64(),
+        z: std.f32.from_bits(std.bytes.load_u32_le(raw,off+8)).to_f64()
+    }
+}
+
+fn point_ok(p: Point) -> bool {
+    p.x.abs() <= 10000.0 && p.y.abs() <= 10000.0 && p.z.abs() <= 10000.0
+}
+
+fn put_point(mut dst: std.bytes.Bytes, p: Point) {
+    dst.push_u32_le(p.x.to_f32().to_bits())
+    dst.push_u32_le(p.y.to_f32().to_bits())
+    dst.push_u32_le(p.z.to_f32().to_bits())
+}
+
+fn face(mut dst: std.bytes.Bytes,a: Point,b: Point,c: Point) fails { std.Malformed } {
+    if !point_ok(a) || !point_ok(b) || !point_ok(c) || dst.len()+50 > 12582912 {
+        fail std.Malformed { at: dst.len() }
+    }
+    let x = (b.y-a.y)*(c.z-a.z) - (b.z-a.z)*(c.y-a.y)
+    let y = (b.z-a.z)*(c.x-a.x) - (b.x-a.x)*(c.z-a.z)
+    let z = (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x)
+    let length = (x*x+y*y+z*z).sqrt()
+    if length > 0.0 {
+        put_point(mut dst,Point {x: x/length,y: y/length,z: z/length})
+    } else {
+        put_point(mut dst,Point {x: 0.0,y: 0.0,z: 0.0})
+    }
+    put_point(mut dst,a)
+    put_point(mut dst,b)
+    put_point(mut dst,c)
+    dst.push_u16_le(0)
+}
+
+fn ascii_point(s: str) -> Point fails { std.Malformed } {
+    let w = s.split_whitespace()
+    if w.len()!=4 || w[0]!="vertex" { fail std.Malformed { at: 0 } }
+    Point { x: std.num.parse_f64(w[1])?, y: std.num.parse_f64(w[2])?, z: std.num.parse_f64(w[3])? }
+}
+
+fn ascii_mesh(raw: [u8], mut dst: std.bytes.Bytes) fails { std.Malformed } {
+    for c in raw { if c>127 { fail std.Malformed { at: 0 } } }
+    let text = std.text.ascii_lower_str(std.text.from_utf8_slice(raw)?.trim())
+    if !text.starts_with("solid") { fail std.Malformed { at: 0 } }
+    let stage: u64 = 0
+    let a = Point {x:0.0,y:0.0,z:0.0}
+    let b = Point {x:0.0,y:0.0,z:0.0}
+    for row in text.lines() {
+        let line = row.trim()
+        if line.is_empty() { continue }
+        if stage==0 {
+            let words = line.split_whitespace()
+            if words[0]=="solid" || words[0]=="endsolid" { continue }
+            if words.len()!=5 || words[0]!="facet" || words[1]!="normal" { fail std.Malformed {at:stage} }
+        } else if stage==1 {
+            if std.text.join(line.split_whitespace()," ")!="outer loop" { fail std.Malformed {at:stage} }
+        } else if stage==2 { a=ascii_point(line)? }
+        else if stage==3 { b=ascii_point(line)? }
+        else if stage==4 { face(mut dst,a,b,ascii_point(line)?)? }
+        else if (stage==5 && line!="endloop") || (stage==6 && line!="endfacet") { fail std.Malformed {at:stage} }
+        stage=(stage+1)%7
+    }
+    if stage!=0 { fail std.Malformed {at:stage} }
+}
+
+fn normalize(raw: [u8]) -> std.bytes.Bytes fails { std.Malformed } {
+    if raw.len()<84 || raw.len()>12582912 { fail std.Malformed {at:0} }
+    let dst=std.bytes.Bytes.with_capacity(raw.len())
+    dst.push_str("A1 geometry")
+    while dst.len()<84 { dst.push_byte(0) }
+    let n=std.bytes.load_u32_le(raw,80).to_u64()
+    if raw.len()==84+n*50 {
+        for i in 0..n {
+            let at=96+i*50
+            face(mut dst,vertex(raw,at),vertex(raw,at+12),vertex(raw,at+24))?
+        }
+    } else { ascii_mesh(raw,mut dst)? }
+    let count=(dst.len()-84)/50
+    if count<4 { fail std.Malformed {at:0} }
+    let header = dst.slice_mut(80,84)
+    std.bytes.store_u32_le_slice(mut header,0,count.to_u32())
+    move dst
+}
+
+// Re-validate canonical meshes in a separate pass before the worker sees them.
+fn dimensions(raw: [u8]) -> Vec<f64> fails { std.Malformed } {
+    let low=Point {x:10001.0,y:10001.0,z:10001.0}
+    let high=Point {x:-10001.0,y:-10001.0,z:-10001.0}
+    let at: u64=0
+    let parts: u64=0
+    while at<raw.len() {
+        if raw.len()-at<84 || parts>=4 { fail std.Malformed { at } }
+        let n=std.bytes.load_u32_le(raw,at+80).to_u64()
+        let end=at+84+n*50
+        if end>raw.len() { fail std.Malformed {at} }
+        let canonical=normalize(raw[at..end])?
+        let bytes=canonical.view_of()
+        for j in 0..bytes.len() {
+            if bytes[j]!=raw[at+j] { fail std.Malformed {at:j} }
+        }
+        for i in 0..n {
+            for j in 0..3 {
+                let p=vertex(raw,at+96+i*50+j*12)
+                if p.x<low.x { low.x=p.x }
+                if p.y<low.y { low.y=p.y }
+                if p.z<low.z { low.z=p.z }
+                if p.x>high.x { high.x=p.x }
+                if p.y>high.y { high.y=p.y }
+                if p.z>high.z { high.z=p.z }
+            }
+        }
+        parts+=1
+        at=end
+    }
+    let dims: Vec<f64>=[]
+    for size in [high.x-low.x,high.y-low.y,high.z-low.z] {
+        let d=(size*10000.0).round()/10000.0
+        if d<=0.0 || d>256.0 || size>256.0 { fail std.Malformed {at:0} }
+        dims.push(d)
+    }
+    move dims
+}

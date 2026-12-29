@@ -1,0 +1,60 @@
+namespace panel
+
+// The TLS adapter holds the access code. Blood only handles the read-only
+// subscription and status refresh after the adapter has verified the device.
+priv fn unit_ok(s:str) -> bool {
+    if s.len()<8 || s.len()>32 {return false}
+    for i in 0..s.len() {if !std.text.is_ascii_alnum(s.byte(i)) {return false}}
+    true
+}
+
+priv fn packet(mut out:std.bytes.Bytes,kind:u8,body:std.bytes.Bytes) {
+    let size=body.len()
+    out.push_byte(kind)
+    if size<128 {out.push_byte(size.to_u8())}
+    else {
+        out.push_byte(((size & 127) | 128).to_u8())
+        out.push_byte((size >> 7).to_u8())
+    }
+    out.push_bytes(body.view_of())
+}
+
+fn requests(unit:str) -> str {
+    if !unit_ok(unit) {return ""}
+    let topic="device/$unit/report"
+    let query="device/$unit/request"
+    let body=std.bytes.Bytes.new()
+    let frames=std.bytes.Bytes.new()
+    body.push_u16_be(1)
+    body.push_u16_be(topic.len().to_u16())
+    body.push_str(topic)
+    body.push_byte(0)
+    packet(mut frames,130,body)
+    body.clear()
+    body.push_u16_be(query.len().to_u16())
+    body.push_str(query)
+    body.push_str(r#"{"pushing":{"sequence_id":"0","command":"pushall"}}"#)
+    packet(mut frames,48,body)
+    std.json.encode(std.bytes.Bytes.into_vec(move frames))
+}
+
+fn complete_report(raw:[u8]) -> bool fails {std.json.Bad} {
+    let p=std.json.Cursor.new(raw)
+    if p.field("command")?.as_str()?!="push_status" {return false}
+    for k in ["gcode_state","print_error","nozzle_temper","bed_temper","ams","hms"] {
+        if p.get_field(k)?.is_none() {return false}
+    }
+    let state=p.field("gcode_state")?.as_str()?
+    if state=="RUNNING" || state=="PAUSE" {
+        for k in ["mc_percent","mc_remaining_time","layer_num","total_layer_num"] {
+            if p.get_field(k)?.is_none() {return false}
+        }
+    }
+    true
+}
+
+test "a retained or partial update cannot supply missing job fields" {
+    assert !(complete_report(r#"{"command":"push_status","gcode_state":"RUNNING","print_error":0,"nozzle_temper":20,"bed_temper":20,"ams":{},"hms":[]}"#) ?? false)
+    assert requests("invalid/topic")==""
+    assert requests("example123")!=""
+}

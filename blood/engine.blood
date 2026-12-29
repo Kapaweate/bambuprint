@@ -1,0 +1,39 @@
+namespace panel
+
+// All slices belong to the caller. No global state or retained pointers.
+// A zero length means rejection. The caller must check the trap code too.
+@export("a1_engine")
+pub fn a1_engine(operation:[u8],input:[u8],mut output:[u8]) -> u64 {
+    let .Ok(op)=try std.text.from_utf8_slice(operation) else {return 0}
+    if input.len()>104857600 {return 0}
+    if op=="mesh" {
+        let .Ok(mesh)=try normalize(input) else {return 0}
+        let b=mesh.view_of()
+        if b.len()>output.len() {return 0}
+        for i in 0..b.len() {output[i]=b[i]}
+        return b.len()
+    }
+    let result=dispatch(op,input) ?? ""
+    if result.len()>output.len() {return 0}
+    for i in 0..result.len() {output[i]=result.byte(i)}
+    result.len()
+}
+
+priv fn dispatch(op:str,raw:[u8]) -> str fails {std.Malformed,std.json.Bad} {
+    if op=="requests" {return requests(std.text.from_utf8_slice(raw)?)}
+    if op=="complete" && (complete_report(raw) ?? false) {return "OK"}
+    if op=="dimensions" && raw.len()<=12582912 {return std.json.encode(dimensions(raw)?)}
+    if op=="commands" || op=="single" || op=="multi" {
+        if toolpath(std.text.from_utf8_slice(raw)?,op!="commands",op=="multi") {return "OK"}
+        return ""
+    }
+    if op=="frame" && full_frame(raw) {return "OK"}
+    if op=="gate" {return decision(std.json.decode<Gate>(std.text.from_utf8_slice(raw)?)?)}
+    if op=="plan" {return std.json.encode(plan_colors(std.json.decode<Vec<str>>(std.text.from_utf8_slice(raw)?)?))}
+    if op=="preflight" {return preflight(raw) ?? "NO_STATUS"}
+    if op=="live" {return live(raw)?}
+    if op=="recipe" {return recipe(std.json.decode<Vec<str>>(std.text.from_utf8_slice(raw)?)?)}
+    if op=="profile" && profile(raw)? {return "OK"}
+    if op=="plate" && plate_ok(std.json.decode<PlateSummary>(std.text.from_utf8_slice(raw)?)?) {return "OK"}
+    ""
+}

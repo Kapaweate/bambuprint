@@ -2,4 +2,5 @@ Package {
     name: "panel"
     version: "0.1.0"
     entry: "panel.main"
+    ffi: Ffi { symbols: ["a1_engine"] }
 }

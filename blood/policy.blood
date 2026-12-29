@@ -1,0 +1,167 @@
+namespace panel
+
+fn hex_code(s:str,n:u64) -> bool {
+    if s.len()!=n {return false}
+    for i in 0..n { if !std.text.is_ascii_hexdigit(s.byte(i)) {return false} }
+    true
+}
+
+fn rgb(s:str) -> str {
+    let key=std.text.ascii_lower_str(s)
+    if key=="white" {return "FFFFFF"}
+    if key=="green" {return "3F8E43"}
+    if key=="red" {return "F72323"}
+    if key=="brown" {return "6F5034"}
+    if key=="blue" {return "0000FF"}
+    if key=="black" {return "000000"}
+    if key=="yellow" {return "FFFF00"}
+    if !hex_code(s,6) {return ""}
+    std.text.ascii_upper_str(s)
+}
+
+fn plan_colors(args:Vec<str>) -> Vec<str> {
+    let colors:Vec<str>=[]
+    if args.len()<4 || args.len()>10 || args.len()%2!=0 || args[0]!="plan" {return []}
+    let name=args[1]
+    if name.len()==0 || name.len()>48 {return []}
+    for i in 0..name.len() {
+        let c=name.byte(i)
+        if !(std.text.is_ascii_digit(c) || std.text.is_ascii_lower(std.text.ascii_lower(c)) ||
+                (i>0 && (c==95 || c==45))) {return []}
+    }
+    let i:u64=2
+    while i<args.len() {
+        let col=rgb(args[i])
+        if col=="" || colors.contains(col) || !std.text.ascii_lower_str(args[i+1]).ends_with(".stl") {return []}
+        colors.push(move col)
+        i+=2
+    }
+    move colors
+}
+
+fn full_frame(b:[u8]) -> bool {
+    let n=b.len()
+    if n<32768 || n>393216 || b[0]!=255 || b[1]!=216 || b[2]!=255 || b[n-2]!=255 || b[n-1]!=217 {return false}
+    let scans:u64=0
+    for i in 1..n-1 {
+        if b[i]==255 {
+            if b[i+1]==216 || (b[i+1]==217 && i!=n-2) {return false}
+            if b[i+1]==218 {scans+=1}
+        }
+    }
+    if scans!=1 {return false}
+    let at:u64=2
+    let seen=false
+    while at+4<n {
+        if b[at]!=255 {return false}
+        let size=std.bytes.load_u16_be(b,at+2).to_u64()
+        if size<2 || at+2+size>n {return false}
+        if b[at+1]==192 {
+            if seen || size!=17 || b[at+4]!=8 || std.bytes.load_u16_be(b,at+5)!=1080 ||
+               std.bytes.load_u16_be(b,at+7)!=1536 || b[at+9]!=3 {return false}
+            seen=true
+        }
+        if b[at+1]==218 {return seen && n-at-2-size>=30000}
+        at+=size+2
+    }
+    false
+}
+
+@derive(std.Json)
+struct Attempt { ts:u64, frame:str }
+
+@derive(std.Json)
+struct Gate {
+    now_ms:u64, created:u64, epoch:u64, permission:u64,
+    minutes:u64, grams:f64, unresolved:bool, attempts:Vec<Attempt>,
+    confirm:bool, owner_approved:bool, bed_clear:bool, captured:u64,
+    frame:str, attempted:bool, matching:bool, requested_ms:u64
+}
+
+fn decision(g:Gate) -> str {
+    if g.attempted {return "CONSUMED"}
+    if g.unresolved {return "UNKNOWN_SEND"}
+    if g.minutes==0 || g.minutes>480 || !(g.grams>0.0 && g.grams<=250.0) {return "BUDGET"}
+    let now=g.now_ms.to_f64()/1000.0
+    if now<g.created.to_f64() || now-g.created.to_f64()>=3600.0 {return "EXPIRED"}
+    if g.permission!=0 && g.epoch!=g.permission {return "NEW_PLAN"}
+    if g.confirm {
+        if g.permission==0 {return "LOCKED"}
+        if !g.owner_approved || !g.bed_clear {return "APPROVAL"}
+        if g.now_ms<g.requested_ms || g.now_ms-g.requested_ms>12000 {return "EXPIRED"}
+        if !g.matching {return "MISMATCH"}
+    }
+    if g.frame!="" || g.confirm {
+        if !hex_code(g.frame,64) {return "CAMERA"}
+        if now<g.captured.to_f64() || now-g.captured.to_f64()>45.0 {return "EXPIRED"}
+    }
+    if g.permission!=0 {
+        let count:u64=0
+        for a in g.attempts {
+            if !hex_code(a.frame,64) || now<a.ts.to_f64() {return "LOCKED"}
+            let age=now-a.ts.to_f64()
+            if age<86400.0 {
+                count+=1
+                if count>=4 || age<=180.0 {return "RATE"}
+                if g.frame==a.frame {return "CAMERA"}
+            }
+        }
+    }
+    "OK"
+}
+
+fn small_id(c:std.json.Cursor) -> u64 {
+    if (try c.as_u64()) is .Ok(n) {return n}
+    if (try c.as_str()) is .Ok(s) {
+        if digits(s,1,1) {return s.byte(0).to_u64()-48}
+    }
+    999
+}
+
+fn preflight(raw:[u8]) -> str fails {std.json.Bad} {
+    let root=std.json.Cursor.new(raw)
+    let p=root.field("report")?
+    let state=p.field("gcode_state")?.as_str()?
+    if state!="IDLE" && state!="FINISH" {return "BUSY"}
+    if p.field("print_error")?.as_u64()?!=0 || p.field("hms")?.decode<Vec<std.json.Value>>()?.len()!=0 {return "ALERT"}
+    let nozzle=p.field("nozzle_diameter")?
+    if (nozzle.as_str() ?? "")!="0.6" && (nozzle.as_f64() ?? 0.0)!=0.6 {return "NOZZLE"}
+    if p.field("nozzle_type")?.as_str()?!="hardened_steel" || p.field("bed_target_temper")?.as_f64()?!=0.0 ||
+        p.field("nozzle_target_temper")?.as_f64()?!=0.0 {return "NOZZLE"}
+    let bed=p.field("bed_temper")?.as_f64()?
+    let tip=p.field("nozzle_temper")?.as_f64()?
+    if !(bed>0.0 && bed<=45.0 && tip>0.0 && tip<=60.0) {return "COOLING"}
+    let units=p.field("ams")?.field("ams")?
+    let unit=units.index(0)?
+    if (try units.index(1)).is_ok() || small_id(unit.field("id")?)!=0 {return "AMS"}
+    let trays=unit.field("tray")?
+    if (try trays.index(4)).is_ok() {return "AMS"}
+    let ids=Set.new<u64>()
+    let values=Vec.filled<str>(4,"")
+    for i in 0..4 {
+        let t=trays.index(i)?
+        let pos=small_id(t.field("id")?)
+        if pos>3 || !ids.insert(pos) {return "AMS"}
+        if t.str_or("tray_type","")?=="PLA" {
+            values[pos]=std.text.ascii_upper_str(t.str_or("tray_color","")?)
+        }
+    }
+    let colors=root.field("colors")?.decode<Vec<str>>()?
+    if colors.is_empty() || colors.len()>4 {return "AMS"}
+    let slots:Vec<Vec<u64>>=[]
+    let used=Set.new<u64>()
+    for i in 0..colors.len() {
+        let color=colors[i]
+        if !hex_code(color,6) {return "AMS"}
+        let slot:u64=0
+        for j in 0..4 {
+            if values[j]=="${color}FF" {
+                if slot!=0 {return "AMS"}
+                slot=j+1
+            }
+        }
+        if slot==0 || !used.insert(slot) {return "AMS"}
+        slots.push([i+1,slot])
+    }
+    std.json.encode(slots)
+}

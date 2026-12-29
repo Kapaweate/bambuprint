@@ -1,0 +1,106 @@
+namespace panel
+
+// Raw device data stays local. Only this reduced report goes to the terminal.
+@derive(std.Json)
+struct LiveStatus {
+    observed_at:str, age_s:u64, state:str, reported_state:str, current:bool,
+    can_start:bool, progress:Option<u64>, layer:Option<u64>, layers:Option<u64>,
+    minutes_left:Option<u64>, nozzle_c:u64, bed_c:u64, slots:Vec<str>,
+    reported_error:u64, hms_count:u64, source:str
+}
+
+@derive(std.Json)
+struct LiveView { status:LiveStatus, display:str }
+
+fn reading(p:std.json.Cursor,key:str,limit:u64,decimal:bool) -> Option<u64> {
+    let .Ok(c)=try p.field(key) else {return .None}
+    if (try c.as_str()) is .Ok(s) {
+        if !digits(s,1,10) {return .None}
+        let n=std.num.parse_u64(s) ?? limit+1
+        if n<=limit {return .Some(n)}
+        return .None
+    }
+    let .Ok(v)=try c.as_f64() else {return .None}
+    if !(v>=0.0 && v<=limit.to_f64()) || (!decimal && v.floor()!=v) {return .None}
+    .Some((v+0.5).floor().to_u64())
+}
+
+fn slot_name(hex:str) -> str {
+    if !hex_code(hex,6) && !hex_code(hex,8) {return "Unknown"}
+    let code=std.text.ascii_upper_str(hex[0..6].clone())
+    if code=="FFFFFF" {return "White"}
+    if code=="000000" {return "Black"}
+    if code=="3F8E43" {return "Green"}
+    if code=="6F5034" {return "Brown"}
+    if code=="F72323" || code=="FF0000" {return "Red"}
+    if code=="0000FF" {return "Blue"}
+    if code=="FFFF00" {return "Yellow"}
+    "Unknown"
+}
+
+fn live(raw:[u8]) -> str fails {std.json.Bad} {
+    let root=std.json.Cursor.new(raw)
+    let p=root.field("report")?
+    let age=root.field("age_s")?.as_u64()?
+    let when=root.field("observed_at")?.as_str()?
+    if !(when.len()==20 || when.len()==25) || age>45 {return ""}
+    for i in 0..when.len() { if when.byte(i)>127 {return ""} }
+    let state=p.field("gcode_state")?.as_str()?
+    if !known(state) && state!="OFFLINE" && state!="UNKNOWN" {return ""}
+    let alerts=p.field("hms")?.decode<Vec<std.json.Value>>()?.len()
+    if alerts>255 {return ""}
+    let layers=reading(p,"total_layer_num",99999,false)
+    let layer=reading(p,"layer_num",99999,false)
+    let progress=reading(p,"mc_percent",100,false)
+    let remaining=reading(p,"mc_remaining_time",99999,false)
+    if (state=="RUNNING" || state=="PAUSE") && (layers.is_none() || layer.is_none() || progress.is_none()) {return ""}
+    if state=="RUNNING" && remaining.is_none() {return ""}
+    if (layers.is_none() && p.opt_field("total_layer_num")?.is_some()) ||
+        (layer.is_none() && p.opt_field("layer_num")?.is_some()) ||
+        (progress.is_none() && p.opt_field("mc_percent")?.is_some()) {return ""}
+    let .Some(bed)=reading(p,"bed_temper",200,true) else {return ""}
+    let .Some(tip)=reading(p,"nozzle_temper",500,true) else {return ""}
+    let .Some(err)=reading(p,"print_error",4294967295,false) else {return ""}
+    let slots=Vec.filled<str>(4,"Unknown")
+    let units=p.field("ams")?.field("ams")?
+    let count=units.decode<Vec<std.json.Value>>()?.len()
+    if count>0 {
+        let unit=units.index(0)?
+        if small_id(unit.field("id")?)==0 {
+            if unit.opt_field("tray")? is .Some(trays) {
+                let total=trays.decode<Vec<std.json.Value>>()?.len()
+                for i in 0..total {
+                    let t=trays.index(i)?
+                    let slot=small_id(t.field("id")?)
+                    if slot<4 {slots[slot]=slot_name(t.str_or("tray_color","")?)}
+                }
+            }
+        }
+    }
+    let left:Option<u64> = if state=="RUNNING" {remaining} else {.None}
+    let level:Option<u64> = if layers.is_some() {layer} else {.None}
+    let s=Snapshot {state:state.clone(),job:"A1",progress:progress ?? 0,layer:level ?? 0,
+        layers:layers ?? 0,minutes_left:left ?? 0,nozzle_c:tip,bed_c:bed,fault:err,age_s:age,slots:slots.clone()}
+    if !valid(s) {return ""}
+    let current=age<=30 && known(state)
+    let badge=classify(s)
+    let lines=screen(s,badge,current,false).lines()
+    lines[0]="  BAMBU A1  /  BLOOD               ${when[11..19]} UTC"
+    if current {
+        for i in 0..lines.len() {
+            if progress.is_none() && lines[i].contains("░") {lines[i]="  Progress unavailable"}
+            if lines[i].starts_with("  Layer") {
+                let value=if level.is_none() {"—"} else {"${s.layer} / ${s.layers}"}
+                let eta=if left.is_none() {"—"} else {time_left(s.minutes_left)}
+                lines[i]="  Layer   ${pad(value,22)}Left    $eta"
+            }
+        }
+    }
+    let fault=if err==0 {"No fault code"} else {"Fault $err"}
+    let last=lines.len()-1
+    lines[last]="  LAN   ·   ${age}s ago   ·   $fault   ·   Alerts $alerts"
+    let info=LiveStatus {observed_at:move when,age_s:age,state:move badge,reported_state:move state,
+        current,can_start:false,progress,layer:level,layers,minutes_left:left,nozzle_c:tip,
+        bed_c:bed,slots:move slots,reported_error:err,hms_count:alerts,source:"LAN"}
+    std.json.encode(LiveView {status:move info,display:std.text.join(lines,"\n")})
+}

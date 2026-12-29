@@ -72,7 +72,7 @@ fn paint(text: str, code: str, color: bool) -> str {
     if color { "\x1b[${code}m${text}\x1b[0m" } else { text.clone() }
 }
 
-fn screen(s: Snapshot, state: str, current: bool, color: bool) -> str {
+priv fn screen(s: Snapshot, state: str, current: bool, color: bool) -> str {
     let rule = paint("  ─────────────────────────────────────────────────────","90",color)
     let heading = paint("PRINTER","1;36",color)
     let tone = if state == "FAULT" { "1;31" } else if !current || state == "PAUSE" { "1;33" } else { "1;32" }
@@ -104,7 +104,7 @@ fn invalid(json: bool) -> str {
     else { "Invalid snapshot" }
 }
 
-fn render(line: str, json: bool, color: bool) -> str {
+priv fn render(line: str, json: bool, color: bool) -> str {
     if line.is_empty() || line.len() > 1024 { return invalid(json) }
     let parsed = try std.json.decode<Snapshot>(line)
     let .Ok(s) = parsed else { return invalid(json) }

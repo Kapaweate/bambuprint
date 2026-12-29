@@ -27,3 +27,6 @@ __pycache__/
 .venv/
 .ruff_cache/
 bambuprint-panel/
+
+!/a1/messages.json
+/a1/target/

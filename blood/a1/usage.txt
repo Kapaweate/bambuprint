@@ -1,0 +1,15 @@
+a1 COMMAND [--json]
+  setup                         Enter local device details privately
+  status | camera | check       Observe the device without submitting
+  slicer sha256:IMAGE_ID        Pin a locally built Studio worker
+  enable /path/to/bambuprint    Review and pin a trusted sender
+  disable                       Block future starts
+  capabilities                  Show permission and limits
+  demo                          Slice a synthetic block without saving it
+  plan NAME RGB PART.stl [RGB PART.stl ...]
+  review REF                    Check device, AMS and a fresh photo
+  discard REF | result REF
+  confirm REF REVIEW_ID --owner-approved --bed-clear
+
+Only confirm after the owner approves that exact plan and the operator
+inspects the latest full image. If uncertain, stop. Never retry a submission.

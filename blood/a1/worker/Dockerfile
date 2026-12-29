@@ -2,7 +2,7 @@
 # The build context should contain only Studio.AppImage. Never add a user profile.
 FROM ubuntu:24.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    python3 xvfb xauth fontconfig fonts-dejavu-core libgtk-3-0t64 libwebkit2gtk-4.1-0 \
+    libssl3t64 xvfb xauth fontconfig fonts-dejavu-core libgtk-3-0t64 libwebkit2gtk-4.1-0 \
     libgl1 libglu1-mesa libgl1-mesa-dri libegl1 libxrender1 libxkbcommon0 \
     libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libfuse2t64 libsecret-1-0 \
     libnss3 libdbus-1-3 libnotify4 libcurl4t64 libxss1 libasound2t64 \

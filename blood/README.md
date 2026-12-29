@@ -62,10 +62,10 @@ This format is specific to the viewer. A caller must normalize telemetry before 
 
 ## Verify
 
-After building, use Python 3 with its standard library to check the executable.
+The [native test suite](a1/README.md#try-the-panel) builds a temporary viewer and tests the executable. Run it from this directory.
 
 ```sh
-python3 tests/verify.py ./panel
+cargo test --locked --release --manifest-path a1/Cargo.toml --test panel
 ```
 
 The suite checks the three output modes, reported age boundaries, faults, unsupported states, malformed data, record limits, invalid flags and terminal control characters. It uses deterministic synthetic fixtures and needs no device.

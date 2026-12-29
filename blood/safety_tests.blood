@@ -1,0 +1,55 @@
+namespace panel
+
+fn program(moves:str) -> str {
+    "M104 S220\nM190 S65\nM109 S240\nM109 S220 H300\n; CHANGE_LAYER\n; FEATURE: Outer wall\nG1 X20 Y20\n${moves}\nM104 S0\nM140 S0\n"
+}
+
+test "allowed and rejected program controls" {
+    assert toolpath(program("G1 X123.5 Y50 E.1 F1000"),true,false)
+    for line in ["M104 S241","M104 S220 S290","M109 S270","M140 S90","M190 S80","M141 S50",
+        "M620.1 E F523.843 T300","M620.10 A1 F523.843 L107 H0.6 T260","M220 S200","M221 S150",
+        "M17 X8","M412 S0","M104S280","M104 S220;hi\rM104 S280","G1 X100 M104 S260",
+        "G1 X900","G1 X10 X20","G1 F43000","G1 E900","G4 S900","M999","T10","M104 S220\x00"] {
+        assert !toolpath(program(line),false,false)
+    }
+    assert !toolpath("M104 S220\nM190 S65\n",false,false)
+    assert !toolpath("M104 S0\nM140 S0\n",false,false)
+    assert !toolpath("M104 S220\nM190 S65\nM104 S0\nM140 S0\nM104 S220\n",false,false)
+}
+
+test "prime tower, arcs and edge clearance" {
+    assert !toolpath(program("G1 X30 E1"),true,true)
+    assert toolpath(program("G1 X30 E1\n; FEATURE: Prime tower\nG1 X40\nG1 Y35 E1"),true,true)
+    assert !toolpath(program("G1 X30 E1\n; FEATURE: Prime tower\nG1 X31\nG1 Y35 E1"),true,true)
+    assert !toolpath(program("G1 X0 E1"),true,false)
+    assert !toolpath(program("G2 X24 Y40 E1"),true,false)
+    assert !toolpath(program("G3 X20 Y20 I-18 J0 E1"),true,false)
+    assert toolpath(program("G2 X30 Y20 I5 J0 E1"),true,false)
+}
+
+test "bad STL never yields a printable mesh" {
+    assert (try normalize("G28")).is_err()
+    let facet="facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n"
+    let ascii="solid test\n${facet}${facet}${facet}${facet}endsolid\n"
+    let bytes=normalize(ascii) ?? std.bytes.Bytes.new()
+    assert bytes.len()==284
+    assert (try dimensions(bytes.view_of())).is_err()
+    assert (try normalize(ascii.replace("vertex 1","vertex 10001"))).is_err()
+}
+
+test "plate limits and material consistency" {
+    let p=PlateSummary {weight:4.0,seconds:800,height:3.0,model_height:3.0,colors:["FFFFFF","000000"],
+        labels:["#FFFFFF","#000000"],used:[2.0,2.0],tools:[1,2],layers:10,heights:10}
+    assert plate_ok(p)
+    p.tools=[1,1]
+    assert !plate_ok(p)
+    p.tools=[1,2]
+    p.seconds=28801
+    assert !plate_ok(p)
+    p.seconds=400
+    p.used=[2.0,2.3]
+    assert !plate_ok(p)
+    p.used=[2.0,2.0]
+    p.model_height=4.0
+    assert !plate_ok(p)
+}

@@ -1,0 +1,443 @@
+workload,trial,version,milliseconds
+capabilities,0,baseline,56.25625
+capabilities,0,native,6.168208
+capabilities,1,native,5.326166
+capabilities,1,baseline,54.618875
+capabilities,2,baseline,52.146292
+capabilities,2,native,5.027041
+capabilities,3,native,4.940208
+capabilities,3,baseline,51.859958
+capabilities,4,baseline,50.212459
+capabilities,4,native,5.059959
+capabilities,5,native,4.713333
+capabilities,5,baseline,52.689791
+capabilities,6,baseline,53.329333
+capabilities,6,native,5.185666
+capabilities,7,native,4.688292
+capabilities,7,baseline,56.351792
+capabilities,8,baseline,54.186208
+capabilities,8,native,5.498083
+capabilities,9,native,5.622875
+capabilities,9,baseline,55.859792
+capabilities,10,baseline,53.201833
+capabilities,10,native,5.177542
+capabilities,11,native,4.647083
+capabilities,11,baseline,52.789125
+capabilities,12,baseline,53.166625
+capabilities,12,native,5.502042
+capabilities,13,native,5.073042
+capabilities,13,baseline,52.823458
+capabilities,14,baseline,55.490166
+capabilities,14,native,5.040542
+capabilities,15,native,4.335208
+capabilities,15,baseline,50.425334
+capabilities,16,baseline,52.525167
+capabilities,16,native,5.179125
+capabilities,17,native,5.037583
+capabilities,17,baseline,51.852
+capabilities,18,baseline,54.522834
+capabilities,18,native,5.109791
+capabilities,19,native,4.7185
+capabilities,19,baseline,52.3325
+capabilities,20,baseline,54.826292
+capabilities,20,native,5.235333
+capabilities,21,native,5.289959
+capabilities,21,baseline,56.226334
+capabilities,22,baseline,55.00775
+capabilities,22,native,5.231041
+capabilities,23,native,5.179084
+capabilities,23,baseline,54.862833
+capabilities,24,baseline,52.764541
+capabilities,24,native,5.642708
+capabilities,25,native,5.13025
+capabilities,25,baseline,50.689375
+capabilities,26,baseline,50.290709
+capabilities,26,native,5.165875
+capabilities,27,native,4.464042
+capabilities,27,baseline,49.696625
+capabilities,28,baseline,49.380792
+capabilities,28,native,4.9245
+capabilities,29,native,4.064834
+capabilities,29,baseline,54.791375
+capabilities,30,baseline,50.664417
+capabilities,30,native,4.975208
+live projection,0,baseline,2.927667
+live projection,0,native,0.085458
+live projection,1,native,0.027791
+live projection,1,baseline,2.671209
+live projection,2,baseline,2.6405
+live projection,2,native,0.110375
+live projection,3,native,0.034458
+live projection,3,baseline,2.978666
+live projection,4,baseline,2.461209
+live projection,4,native,0.071
+live projection,5,native,0.022125
+live projection,5,baseline,2.579417
+live projection,6,baseline,2.806333
+live projection,6,native,0.101583
+live projection,7,native,0.031167
+live projection,7,baseline,2.716292
+live projection,8,baseline,3.04975
+live projection,8,native,0.091458
+live projection,9,native,0.022459
+live projection,9,baseline,2.636375
+live projection,10,baseline,2.42675
+live projection,10,native,0.071542
+live projection,11,native,0.023416
+live projection,11,baseline,2.586125
+live projection,12,baseline,2.507666
+live projection,12,native,0.065583
+live projection,13,native,0.023125
+live projection,13,baseline,2.449792
+live projection,14,baseline,2.300334
+live projection,14,native,0.057458
+live projection,15,native,0.022541
+live projection,15,baseline,2.60125
+live projection,16,baseline,2.287708
+live projection,16,native,0.079333
+live projection,17,native,0.029583
+live projection,17,baseline,2.105917
+live projection,18,baseline,2.30925
+live projection,18,native,0.118625
+live projection,19,native,0.039292
+live projection,19,baseline,2.79775
+live projection,20,baseline,2.621333
+live projection,20,native,0.088
+live projection,21,native,0.022375
+live projection,21,baseline,3.039834
+live projection,22,baseline,2.541416
+live projection,22,native,0.087375
+live projection,23,native,0.029417
+live projection,23,baseline,2.194666
+live projection,24,baseline,2.594167
+live projection,24,native,0.06875
+live projection,25,native,0.027417
+live projection,25,baseline,2.521458
+live projection,26,baseline,2.454625
+live projection,26,native,0.061917
+live projection,27,native,0.020375
+live projection,27,baseline,2.382792
+live projection,28,baseline,2.370166
+live projection,28,native,0.065125
+live projection,29,native,0.022959
+live projection,29,baseline,2.445333
+live projection,30,baseline,2.420875
+live projection,30,native,0.077208
+live projection,31,native,0.025917
+live projection,31,baseline,2.626
+live projection,32,baseline,2.717625
+live projection,32,native,0.077167
+live projection,33,native,0.022625
+live projection,33,baseline,2.845792
+live projection,34,baseline,2.580958
+live projection,34,native,0.0945
+live projection,35,native,0.029375
+live projection,35,baseline,2.619375
+live projection,36,baseline,2.8025
+live projection,36,native,0.092875
+live projection,37,native,0.025167
+live projection,37,baseline,2.333416
+live projection,38,baseline,2.370375
+live projection,38,native,0.073167
+live projection,39,native,0.023083
+live projection,39,baseline,2.253
+live projection,40,baseline,2.373958
+live projection,40,native,0.066375
+live projection,41,native,0.025208
+live projection,41,baseline,2.471291
+live projection,42,baseline,2.397833
+live projection,42,native,0.069417
+live projection,43,native,0.02375
+live projection,43,baseline,2.269292
+live projection,44,baseline,2.578667
+live projection,44,native,0.072834
+live projection,45,native,0.021916
+live projection,45,baseline,2.53325
+live projection,46,baseline,2.704375
+live projection,46,native,0.09675
+live projection,47,native,0.026875
+live projection,47,baseline,2.820458
+live projection,48,baseline,2.195583
+live projection,48,native,0.065916
+live projection,49,native,0.026334
+live projection,49,baseline,2.147125
+live projection,50,baseline,2.183709
+live projection,50,native,0.0605
+mesh 12,0,baseline,0.048416
+mesh 12,0,native,0.011208
+mesh 12,1,native,0.009209
+mesh 12,1,baseline,0.043833
+mesh 12,2,baseline,0.046041
+mesh 12,2,native,0.010792
+mesh 12,3,native,0.01025
+mesh 12,3,baseline,0.044459
+mesh 12,4,baseline,0.040666
+mesh 12,4,native,0.0095
+mesh 12,5,native,0.009416
+mesh 12,5,baseline,0.046833
+mesh 12,6,baseline,0.043291
+mesh 12,6,native,0.008875
+mesh 12,7,native,0.007417
+mesh 12,7,baseline,0.040333
+mesh 12,8,baseline,0.0455
+mesh 12,8,native,0.011042
+mesh 12,9,native,0.006958
+mesh 12,9,baseline,0.039792
+mesh 12,10,baseline,0.038959
+mesh 12,10,native,0.007083
+mesh 12,11,native,0.006709
+mesh 12,11,baseline,0.039666
+mesh 12,12,baseline,0.039125
+mesh 12,12,native,0.007167
+mesh 12,13,native,0.006709
+mesh 12,13,baseline,0.0395
+mesh 12,14,baseline,0.038833
+mesh 12,14,native,0.007167
+mesh 12,15,native,0.007375
+mesh 12,15,baseline,0.039375
+mesh 12,16,baseline,0.038875
+mesh 12,16,native,0.010167
+mesh 12,17,native,0.00675
+mesh 12,17,baseline,0.039417
+mesh 12,18,baseline,0.038875
+mesh 12,18,native,0.007542
+mesh 12,19,native,0.006834
+mesh 12,19,baseline,0.039584
+mesh 12,20,baseline,0.03925
+mesh 12,20,native,0.007167
+mesh 12,21,native,0.00675
+mesh 12,21,baseline,0.039541
+mesh 12,22,baseline,0.039
+mesh 12,22,native,0.007583
+mesh 12,23,native,0.00675
+mesh 12,23,baseline,0.039292
+mesh 12,24,baseline,0.038875
+mesh 12,24,native,0.007666
+mesh 12,25,native,0.008917
+mesh 12,25,baseline,0.044084
+mesh 12,26,baseline,0.040667
+mesh 12,26,native,0.007334
+mesh 12,27,native,0.006875
+mesh 12,27,baseline,0.039625
+mesh 12,28,baseline,0.038959
+mesh 12,28,native,0.007
+mesh 12,29,native,0.006583
+mesh 12,29,baseline,0.039416
+mesh 12,30,baseline,0.039
+mesh 12,30,native,0.006834
+mesh 16384,0,baseline,51.444166
+mesh 16384,0,native,0.770959
+mesh 16384,1,native,0.621417
+mesh 16384,1,baseline,52.054666
+mesh 16384,2,baseline,51.830542
+mesh 16384,2,native,0.672042
+mesh 16384,3,native,0.642125
+mesh 16384,3,baseline,51.520541
+mesh 16384,4,baseline,51.561083
+mesh 16384,4,native,0.748292
+mesh 16384,5,native,0.6525
+mesh 16384,5,baseline,52.12525
+mesh 16384,6,baseline,51.841833
+mesh 16384,6,native,0.777958
+mesh 16384,7,native,0.650875
+mesh 16384,7,baseline,52.121167
+mesh 16384,8,baseline,51.720833
+mesh 16384,8,native,0.670541
+mesh 16384,9,native,0.646291
+mesh 16384,9,baseline,51.697292
+mesh 16384,10,baseline,51.815042
+mesh 16384,10,native,0.670667
+mesh 16384,11,native,0.634542
+mesh 16384,11,baseline,51.583208
+mesh 16384,12,baseline,52.308291
+mesh 16384,12,native,0.796375
+mesh 16384,13,native,0.750916
+mesh 16384,13,baseline,52.163708
+mesh 16384,14,baseline,52.633542
+mesh 16384,14,native,0.770625
+toolpath 100,0,baseline,0.285708
+toolpath 100,0,native,0.026125
+toolpath 100,1,native,0.0215
+toolpath 100,1,baseline,0.281792
+toolpath 100,2,baseline,0.274208
+toolpath 100,2,native,0.026417
+toolpath 100,3,native,0.023125
+toolpath 100,3,baseline,0.274583
+toolpath 100,4,baseline,0.266958
+toolpath 100,4,native,0.021584
+toolpath 100,5,native,0.020375
+toolpath 100,5,baseline,0.276917
+toolpath 100,6,baseline,0.296583
+toolpath 100,6,native,0.03675
+toolpath 100,7,native,0.022792
+toolpath 100,7,baseline,0.284542
+toolpath 100,8,baseline,0.275042
+toolpath 100,8,native,0.029958
+toolpath 100,9,native,0.020208
+toolpath 100,9,baseline,0.270208
+toolpath 100,10,baseline,0.2635
+toolpath 100,10,native,0.02025
+toolpath 100,11,native,0.0185
+toolpath 100,11,baseline,0.271042
+toolpath 100,12,baseline,0.26775
+toolpath 100,12,native,0.02025
+toolpath 100,13,native,0.017667
+toolpath 100,13,baseline,0.2665
+toolpath 100,14,baseline,0.265333
+toolpath 100,14,native,0.018292
+toolpath 100,15,native,0.018416
+toolpath 100,15,baseline,0.274792
+toolpath 100,16,baseline,0.271958
+toolpath 100,16,native,0.024042
+toolpath 100,17,native,0.02275
+toolpath 100,17,baseline,0.268334
+toolpath 100,18,baseline,0.265959
+toolpath 100,18,native,0.0255
+toolpath 100,19,native,0.019291
+toolpath 100,19,baseline,0.268709
+toolpath 100,20,baseline,0.269625
+toolpath 100,20,native,0.02175
+toolpath 100,21,native,0.020541
+toolpath 100,21,baseline,0.269792
+toolpath 100,22,baseline,0.265292
+toolpath 100,22,native,0.032458
+toolpath 100,23,native,0.017917
+toolpath 100,23,baseline,0.266583
+toolpath 100,24,baseline,0.2655
+toolpath 100,24,native,0.022917
+toolpath 100,25,native,0.017834
+toolpath 100,25,baseline,0.269916
+toolpath 100,26,baseline,0.270834
+toolpath 100,26,native,0.018458
+toolpath 100,27,native,0.020125
+toolpath 100,27,baseline,0.26775
+toolpath 100,28,baseline,0.319125
+toolpath 100,28,native,0.0215
+toolpath 100,29,native,0.0235
+toolpath 100,29,baseline,0.268834
+toolpath 100,30,baseline,0.27
+toolpath 100,30,native,0.018333
+toolpath 100000,0,baseline,268.804167
+toolpath 100000,0,native,10.713208
+toolpath 100000,1,native,10.534167
+toolpath 100000,1,baseline,269.091125
+toolpath 100000,2,baseline,266.292
+toolpath 100000,2,native,10.728417
+toolpath 100000,3,native,10.7175
+toolpath 100000,3,baseline,264.005958
+toolpath 100000,4,baseline,265.813
+toolpath 100000,4,native,10.84025
+toolpath 100000,5,native,10.797625
+toolpath 100000,5,baseline,263.535958
+toolpath 100000,6,baseline,264.126792
+toolpath 100000,6,native,10.952167
+toolpath 100000,7,native,10.4105
+toolpath 100000,7,baseline,266.309959
+toolpath 100000,8,baseline,269.030042
+toolpath 100000,8,native,10.807166
+toolpath 100000,9,native,10.739292
+toolpath 100000,9,baseline,266.456
+toolpath 100000,10,baseline,266.126667
+toolpath 100000,10,native,10.87925
+viewer,0,baseline,2.928875
+viewer,0,native,2.627417
+viewer,1,native,2.6445
+viewer,1,baseline,2.647666
+viewer,2,baseline,2.474208
+viewer,2,native,2.681334
+viewer,3,native,3.039708
+viewer,3,baseline,2.906708
+viewer,4,baseline,2.699667
+viewer,4,native,2.4845
+viewer,5,native,2.293625
+viewer,5,baseline,2.60425
+viewer,6,baseline,2.623458
+viewer,6,native,2.585959
+viewer,7,native,2.653042
+viewer,7,baseline,2.546084
+viewer,8,baseline,2.837208
+viewer,8,native,2.646167
+viewer,9,native,2.703917
+viewer,9,baseline,2.510125
+viewer,10,baseline,2.586459
+viewer,10,native,2.469917
+viewer,11,native,2.526458
+viewer,11,baseline,2.584542
+viewer,12,baseline,2.213541
+viewer,12,native,2.370583
+viewer,13,native,2.16975
+viewer,13,baseline,2.311917
+viewer,14,baseline,2.490958
+viewer,14,native,2.396875
+viewer,15,native,2.431041
+viewer,15,baseline,2.460292
+viewer,16,baseline,2.832459
+viewer,16,native,2.590208
+viewer,17,native,2.7525
+viewer,17,baseline,2.9775
+viewer,18,baseline,2.612875
+viewer,18,native,2.157834
+viewer,19,native,2.39175
+viewer,19,baseline,2.535
+viewer,20,baseline,2.419791
+viewer,20,native,2.359042
+viewer,21,native,2.255416
+viewer,21,baseline,2.452625
+viewer,22,baseline,2.299959
+viewer,22,native,2.603458
+viewer,23,native,2.447209
+viewer,23,baseline,2.526833
+viewer,24,baseline,2.258084
+viewer,24,native,2.404292
+viewer,25,native,2.1835
+viewer,25,baseline,2.13125
+viewer,26,baseline,2.811958
+viewer,26,native,2.37625
+viewer,27,native,2.404833
+viewer,27,baseline,2.9395
+viewer,28,baseline,2.528083
+viewer,28,native,2.31975
+viewer,29,native,2.336167
+viewer,29,baseline,2.720958
+viewer,30,baseline,2.533458
+viewer,30,native,3.088458
+viewer,31,native,3.030625
+viewer,31,baseline,2.822416
+viewer,32,baseline,3.531666
+viewer,32,native,2.885542
+viewer,33,native,2.752
+viewer,33,baseline,2.838
+viewer,34,baseline,2.588792
+viewer,34,native,2.647666
+viewer,35,native,3.344375
+viewer,35,baseline,3.378125
+viewer,36,baseline,3.038042
+viewer,36,native,3.245167
+viewer,37,native,3.0995
+viewer,37,baseline,3.01125
+viewer,38,baseline,3.043875
+viewer,38,native,2.719666
+viewer,39,native,2.730959
+viewer,39,baseline,2.492083
+viewer,40,baseline,2.468333
+viewer,40,native,2.685583
+viewer,41,native,2.659167
+viewer,41,baseline,2.838
+viewer,42,baseline,2.907458
+viewer,42,native,2.779916
+viewer,43,native,2.523209
+viewer,43,baseline,2.796708
+viewer,44,baseline,2.425042
+viewer,44,native,2.290917
+viewer,45,native,2.548625
+viewer,45,baseline,2.803875
+viewer,46,baseline,2.763417
+viewer,46,native,2.759583
+viewer,47,native,2.903084
+viewer,47,baseline,3.494584
+viewer,48,baseline,2.911458
+viewer,48,native,2.902791
+viewer,49,native,2.972708
+viewer,49,baseline,3.101208
+viewer,50,baseline,2.852708
+viewer,50,native,2.692167

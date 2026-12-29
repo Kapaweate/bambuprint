@@ -1,0 +1,94 @@
+namespace panel
+
+@derive(std.Json)
+struct Recipe {
+    machine:str, process:str, filament:str, bed:str, colors:Vec<str>,
+    ids:Vec<str>, nozzle_map:Vec<str>, purge:Vec<str>, transform:str
+}
+
+fn recipe(colors:Vec<str>) -> str {
+    let n=colors.len()
+    if n==0 || n>4 {return ""}
+    let ids:Vec<str>=[]
+    let map:Vec<str>=[]
+    let purge:Vec<str>=[]
+    let labels:Vec<str>=[]
+    for i in 0..n {
+        let c=colors[i]
+        if !hex_code(c,6) || labels.contains("#$c") {return ""}
+        labels.push("#$c")
+        ids.push("${i+1}")
+        map.push("1")
+        for j in 0..n {
+            purge.push(if i==j {"0"} else if i<j {"300"} else {"250"})
+        }
+    }
+    std.json.encode(Recipe {
+        machine:"Bambu Lab A1 0.6 nozzle",process:"0.24mm Optimal @BBL A1 0.6 nozzle",
+        filament:"Bambu PLA Basic @BBL A1",bed:"Textured PEI Plate", colors:move labels,
+        ids:move ids,nozzle_map:move map,purge:move purge,transform:"1 0 0 0 1 0 0 0 1 128 128 0"
+    })
+}
+
+fn repeated(c:std.json.Cursor,name:str,value:str,n:u64) -> bool fails {std.json.Bad} {
+    let values=c.field(name)?.decode<Vec<str>>()?
+    if values.len()!=n {return false}
+    for s in values {if s!=value {return false}}
+    true
+}
+
+// Template digests supplied by the native archive reader refer to the stock
+// Studio profile. A model cannot opt out or provide its own list of trusted hashes.
+fn profile(raw:[u8]) -> bool fails {std.json.Bad} {
+    let root=std.json.Cursor.new(raw)
+    let c=root.field("config")?
+    let t=root.field("templates")?
+    let n=root.field("count")?.as_u64()?
+    if n==0 || n>4 || c.field("printer_model")?.as_str()?!="Bambu Lab A1" ||
+        c.field("curr_bed_type")?.as_str()?!="Textured PEI Plate" ||
+        c.field("layer_height")?.as_str()?!="0.24" || !repeated(c,"nozzle_diameter","0.6",1)? {return false}
+    if !repeated(c,"nozzle_temperature","220",n)? {return false}
+    if !repeated(c,"nozzle_temperature_initial_layer","220",n)? {return false}
+    if !repeated(c,"textured_plate_temp","65",n)? {return false}
+    if !repeated(c,"textured_plate_temp_initial_layer","65",n)? {return false}
+    if !repeated(c,"filament_type","PLA",n)? {return false}
+    if !repeated(c,"filament_settings_id","Bambu PLA Basic @BBL A1",n)? {return false}
+    if !repeated(c,"filament_max_volumetric_speed","21",n)? {return false}
+    if !repeated(c,"nozzle_temperature_range_high","240",n)? {return false}
+    if !repeated(c,"nozzle_temperature_range_low","190",n)? {return false}
+    if t.field("machine_start_gcode")?.as_str()?!="bd4564f6473fd7cc01a5d98a312d5eab6c46db9892027baac092dbb092521936" {return false}
+    if t.field("machine_end_gcode")?.as_str()?!="b640d827a970f90d41aed910dfd7899b5d7cef0c71cd93ca18efb48a9397b4bd" {return false}
+    if t.field("change_filament_gcode")?.as_str()?!="374cea912607c5e882a12fb6d6826b3c595e8628631eaadb5fedae452d082cd8" {return false}
+    if t.field("filament_start_gcode")?.as_str()?!="6832b70c9bd4d053ab3bed1ccdca59fa988f855f4eb88ec0a5f657b5e054100b" {return false}
+    if t.field("filament_end_gcode")?.as_str()?!="30e2dc4a56fdb77afb3987b02901f8b836c5ae2ae52e285c0dc5f371b750e03c" {return false}
+    if t.field("layer_change_gcode")?.as_str()?!="137df44edc98f7192367ef747fa45b94e38f29286791277b8eccf64dc5af227e" {return false}
+    if t.field("before_layer_change_gcode")?.as_str()?!="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {return false}
+    if t.field("time_lapse_gcode")?.as_str()?!="d0bd945aa92d9b29d60e9549a1482fdc9fb430479e508092d813c836fe344ba6" {return false}
+    if t.field("machine_pause_gcode")?.as_str()?!="3ba8fe3c593046dd6662a6befdebff2f4695dfa447462bc1e0414fadc3c5637c" {return false}
+    true
+}
+
+@derive(std.Json)
+struct PlateSummary {
+    weight:f64, seconds:u64, height:f64, model_height:f64, colors:Vec<str>,
+    labels:Vec<str>, used:Vec<f64>, tools:Vec<u64>, layers:u64, heights:u64
+}
+
+fn plate_ok(p:PlateSummary) -> bool {
+    let n=p.colors.len()
+    if !(p.weight>0.0 && p.weight<=250.0 && p.seconds>0 && p.seconds<=28800) {return false}
+    if p.layers==0 || p.layers>10000 || p.layers!=p.heights || p.height<=0.0 ||
+        p.height>256.0 || (p.model_height-p.height).abs()>0.5 {return false}
+    if n==0 || n>4 || p.labels.len()!=n || p.used.len()!=n || p.tools.len()!=n {return false}
+    let total=0.0
+    let seen=Set.new<str>()
+    for i in 0..n {
+        let col=p.colors[i]
+        if !hex_code(col,6) || !seen.insert(col.clone()) || p.tools[i]!=i+1 {return false}
+        let actual=std.text.ascii_upper_str(p.labels[i])
+        if actual!="#$col" && !(n==1 && actual=="#00AE42") {return false}
+        if !(p.used[i]>0.0 && p.used[i]<=1000.0) {return false}
+        total+=p.used[i]
+    }
+    (p.weight-total).abs()<0.12
+}
