@@ -22,7 +22,7 @@ priv fn field_text(b:[u8],mut r:Reader) -> str fails {std.Malformed} {
 }
 
 priv fn read_materials(b:[u8],mut r:Reader,n:u64) -> Vec<Material> fails {std.Malformed} {
-    let items=Vec.with_capacity<Material>(n)
+    let items=Vec.with_capacity<Material>(if n==1 {2} else {n})
     for _ in 0..n {
         let id=word(b,mut r)?
         let kind=field_text(b,mut r)?
@@ -43,7 +43,7 @@ fn read_route(b:[u8],manual:bool) -> Assignment fails {std.Malformed} {
     }
     let filaments=read_materials(b,mut r,nf)?
     let trays=read_materials(b,mut r,nt)?
-    let pairs=Vec.with_capacity<Vec<u64>>(np)
+    let pairs=if np==0 {Vec.new<[u64;2]>()} else {pair_buffer(np)}
     for _ in 0..np {
         let id=word(b,mut r)?
         let slot=word(b,mut r)?

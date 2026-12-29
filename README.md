@@ -1,6 +1,6 @@
 # bambuprint
 
-**On the blood branch** — [Try the Blood terminal panel](blood/README.md) or [connect your own A1](blood/a1/README.md). Both the A1 companion and cloud CLI link Blood natively. Neither requires Python. See the [XML rewrite and mapper trace](blood/XML.md), [mapping benchmarks](blood/MAPPING.md) and [original Rust and Blood comparison](blood/NATIVE.md). The companion adds LAN status, camera stills, multicolor planning, JSON for agents and a reviewed handoff to this Rust CLI. Submissions through that workflow start disabled. The standalone cloud commands below operate independently.
+**On the blood branch** — [Try the Blood terminal panel](blood/README.md) or [connect your own A1](blood/a1/README.md). Both the A1 companion and cloud CLI link Blood natively. Neither requires Python. See the [latest filament mapping results](blood/RUNTIME.md), [XML rewrite](blood/XML.md) and [original Rust and Blood comparison](blood/NATIVE.md). The companion adds LAN status, camera stills, multicolor planning, JSON for agents and a reviewed handoff to this Rust CLI. Submissions through that workflow start disabled. The standalone cloud commands below operate independently.
 
 Slice models and print them on Bambu Lab printers through Bambu Cloud, from the command line.
 

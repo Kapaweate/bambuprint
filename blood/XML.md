@@ -1,5 +1,7 @@
 # Small-plate preparation and filament mapping
 
+The [subsequent mapping benchmark](RUNTIME.md) isolates the runtime cost and measures the optimized tray selection.
+
 On a synthetic 100-move plate, moving the rewrite decisions into Blood and avoiding repeated regex compilation cut the median time to prepare and inspect by **35.5%**. The new build was quicker in all 12 blocks and in 176 of 180 paired sample positions. The first preparation in a fresh process also improved in all 12 blocks.
 
 | Time per operation | Earlier native release | Before XML change | After XML change |

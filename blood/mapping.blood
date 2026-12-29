@@ -8,10 +8,37 @@ struct Material { id:u64, kind:str, color:str }
 struct Materials { filaments:Vec<Material>, trays:Vec<Material> }
 @derive(std.Json)
 struct Spec { ids:Vec<u64>, spec:str }
+struct Assignment { materials:Materials, count:u64, pairs:Vec<[u64;2]> }
+struct CloudMapping { pairs:Vec<[u64;2]>, legacy:str, addresses:str, info:str, use_ams:bool }
+
+// The original JSON interface uses arrays of arrays. Keep that shape
+// at the JSON boundary and reject malformed manual pairs before indexing.
 @derive(std.Json)
-struct Assignment { materials:Materials, count:u64, pairs:Vec<Vec<u64>> }
+struct JsonAssignment { materials:Materials, count:u64, pairs:Vec<Vec<u64>> }
 @derive(std.Json)
-struct CloudMapping { pairs:Vec<Vec<u64>>, legacy:str, addresses:str, info:str, use_ams:bool }
+struct JsonMapping { pairs:Vec<Vec<u64>>, legacy:str, addresses:str, info:str, use_ams:bool }
+
+fn json_pairs(rows:Vec<[u64;2]>) -> Vec<Vec<u64>> {
+    let result=Vec.with_capacity<Vec<u64>>(rows.len())
+    for row in rows {result.push([row[0],row[1]])}
+    move result
+}
+
+fn json_assignment(mut request:JsonAssignment,automatic:bool) -> str fails {std.Malformed} {
+    let pairs=Vec.new<[u64;2]>()
+    if !automatic {
+        for row in request.pairs {
+            if row.len()!=2 {fail std.Malformed {at:0}}
+            pairs.push([row[0],row[1]])
+        }
+    }
+    let material=Materials {filaments:std.mem.take(mut request.materials.filaments),
+        trays:std.mem.take(mut request.materials.trays)}
+    let a=Assignment {count:request.count,materials:move material,pairs:move pairs}
+    let result=mapped(mut a,automatic)?
+    std.json.encode(JsonMapping {pairs:json_pairs(result.pairs),legacy:move result.legacy,
+        addresses:move result.addresses,info:move result.info,use_ams:result.use_ams})
+}
 
 fn slot_number(s:str) -> u64 {
     let key=std.text.ascii_lower_str(s.trim())
@@ -19,6 +46,13 @@ fn slot_number(s:str) -> u64 {
     let n=std.num.parse_u64(key) ?? 255
     if n<16 || (n>=128 && n<=135) {return n}
     255
+}
+
+// Keep each assignment inline. The minimum capacity puts short-lived
+// buffers above Blood 0.0.26's 32/64-byte thread-local slab classes.
+// This is a reservation only, never a limit on the number of entries.
+fn pair_buffer(count:u64) -> Vec<[u64;2]> {
+    Vec.with_capacity<[u64;2]>(if count<5 {5} else {count})
 }
 
 fn explicit_slots(spec:Spec) -> str {
@@ -54,60 +88,90 @@ fn without_hashes(c:str) -> str {
     c[i..c.len()].clone()
 }
 
-fn distance(a:str,b:str) -> i64 {
-    let x=without_hashes(a)
-    let y=without_hashes(b)
-    if x.len()<6 || y.len()<6 {return 1073741823}
-    let result:i64=0
-    let channel:i64=0
-    for i in 0..6 {
-        let l=std.text.ascii_lower(x.byte(i)).to_i64()
-        let r=std.text.ascii_lower(y.byte(i)).to_i64()
-        if !std.text.is_ascii_hexdigit(x.byte(i)) || !std.text.is_ascii_hexdigit(y.byte(i)) {return 1073741823}
-        let d=(if l>=97 {l-87} else {l-48})-(if r>=97 {r-87} else {r-48})
-        channel=channel*16+d
-        if i%2==1 {
-            result+=channel*channel
-            channel=0
-        }
-    }
-    result
+// Decode RGB once per source filament. Ignore leading hashes and any
+// alpha suffix, preserving the existing invalid-color penalty.
+@derive(Copy)
+struct Channels { red:i64, green:i64, blue:i64 }
+
+priv fn hex_digit(c:u8) -> i64 {
+    if c>=48 && c<=57 {return c.to_i64()-48}
+    let lower=std.text.ascii_lower(c)
+    if lower>=97 && lower<=102 {return lower.to_i64()-87}
+    -1
 }
 
-fn nearest(m:Materials) -> Vec<Vec<u64>> {
-    let pairs:Vec<Vec<u64>>=[]
-    let used=Set.new<u64>()
+priv fn channels(s:str) -> Option<Channels> {
+    let start:u64=0
+    while start<s.len() && s.byte(start)==35 {start+=1}
+    if s.len()-start<6 {return .None}
+    let r1=hex_digit(s.byte(start))
+    let r2=hex_digit(s.byte(start+1))
+    let g1=hex_digit(s.byte(start+2))
+    let g2=hex_digit(s.byte(start+3))
+    let b1=hex_digit(s.byte(start+4))
+    let b2=hex_digit(s.byte(start+5))
+    if r1<0 || r2<0 || g1<0 || g2<0 || b1<0 || b2<0 {return .None}
+    .Some(Channels {red:r1*16+r2,green:g1*16+g2,blue:b1*16+b2})
+}
+
+priv fn distance(source:Option<Channels>,color:str) -> i64 {
+    let .Some(a)=source else {return 1073741823}
+    let .Some(b)=channels(color) else {return 1073741823}
+    let r=a.red-b.red
+    let g=a.green-b.green
+    let bdiff=a.blue-b.blue
+    r*r+g*g+bdiff*bdiff
+}
+
+fn nearest(m:Materials) -> Vec<[u64;2]> {
+    let limit=if m.filaments.len()<m.trays.len() {m.filaments.len()} else {m.trays.len()}
+    let pairs=pair_buffer(if limit>16 {16} else {limit})
+    // Each valid tray ID has one bit. Preserve the original handling of
+    // out-of-range IDs until the caller validates the resulting pairs.
+    let used:[u64;4]=[0,0,0,0]
+    let other=Set.new<u64>()
     for f in m.filaments {
         let best:u64=255
         let score:i64=1073741824
-
+        let source=channels(f.color)
         for t in m.trays {
-            if used.contains(t.id) || !std.text.eq_ignore_ascii_case(t.kind,f.kind) {continue}
-            let delta=distance(f.color,t.color)
+            if !std.text.eq_ignore_ascii_case(t.kind,f.kind) {continue}
+            if t.id<256 {
+                if (used[t.id/64] & (1u64 << (t.id%64)))!=0 {continue}
+            } else if other.contains(t.id) {continue}
+            let delta=distance(source,t.color)
             if delta<score {
                 score=delta
                 best=t.id
+                // No later candidate can beat the first exact match.
+                if delta==0 {break}
             }
         }
         if best==255 {break}
-        used.insert(best)
+        if best<256 {
+            used[best/64]=used[best/64] | (1u64 << (best%64))
+        } else {other.insert(best)}
         pairs.push([f.id,best])
     }
     move pairs
+}
+
+priv fn mapping_buffer(size:u64) -> std.bytes.Bytes {
+    std.bytes.Bytes.with_capacity(if size<80 {80} else {size})
 }
 
 fn mapped(mut a:Assignment,automatic:bool) -> CloudMapping fails {std.Malformed} {
     if automatic {a.pairs=nearest(a.materials)}
     let count=a.count
     for pair in a.pairs {
-        if pair.len()!=2 || pair[1]>=255 {fail std.Malformed {at:0}}
+        if pair[1]>=255 {fail std.Malformed {at:0}}
         if pair[0]>count {count=pair[0]}
     }
     // Limit work before allocating a vector from an untrusted project index.
     if count>4096 {fail std.Malformed {at:0}}
-    let legacy=std.bytes.Bytes.with_capacity(2+count*4)
-    let addresses=std.bytes.Bytes.with_capacity(2+count*30)
-    let info=std.bytes.Bytes.with_capacity(2+count*112)
+    let legacy=mapping_buffer(2+count*4)
+    let addresses=mapping_buffer(2+count*30)
+    let info=mapping_buffer(2+count*112)
     legacy.push_byte(91)
     addresses.push_byte(91)
     info.push_byte(91)

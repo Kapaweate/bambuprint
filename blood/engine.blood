@@ -26,10 +26,10 @@ pub fn a1_engine(operation:[u8],input:[u8],mut output:[u8]) -> u64 {
 
 priv fn dispatch(op:str,raw:[u8]) -> str fails {std.Malformed,std.json.Bad} {
     if op=="manual" {return explicit_slots(std.json.decode<Spec>(std.text.from_utf8_slice(raw)?)?)}
-    if op=="nearest" {return std.json.encode(nearest(std.json.decode<Materials>(std.text.from_utf8_slice(raw)?)?))}
+    if op=="nearest" {return std.json.encode(json_pairs(nearest(std.json.decode<Materials>(std.text.from_utf8_slice(raw)?)?)))}
     if op=="mapping" || op=="automatic" {
-        let request=std.json.decode<Assignment>(std.text.from_utf8_slice(raw)?)?
-        return std.json.encode(mapped(mut request,op=="automatic")?)
+        let request=std.json.decode<JsonAssignment>(std.text.from_utf8_slice(raw)?)?
+        return json_assignment(mut request,op=="automatic")?
     }
     if op=="snapshot" && raw.len()<=1024 {return render(std.text.from_utf8_slice(raw)?,true,false)}
     if op=="requests" {return requests(std.text.from_utf8_slice(raw)?)}

@@ -85,10 +85,10 @@ test "cloud slot syntax and color comparison" {
     for s in ["1,16","1,136","0,127","0,254","1:2,4:0","1:3,ext","0,0,0","0"] {
         assert explicit_slots(Spec {spec:s.clone(),ids:[1,3]})==""
     }
-    assert distance("#ABCDEF","abcdefFF")==0
-    assert distance("000000","#FFFFFF")==195075
-    assert distance("010101","000000")==3
-    assert distance("bad","ABCDEF")>195075
+    assert distance(channels("#ABCDEF"),"abcdefFF")==0
+    assert distance(channels("000000"),"#FFFFFF")==195075
+    assert distance(channels("010101"),"000000")==3
+    assert distance(channels("bad"),"ABCDEF")>195075
 }
 
 test "versioned mapping carries only complete arrays across the boundary" {
@@ -141,4 +141,56 @@ test "XML edit stream rejects incomplete fields and flags" {
     req.push_byte(8)
     assert (xml_edits("xml-summary",req,mut out) ?? 0)==0
     assert (xml_edits("xml-plate",b"\xff\xff\xff\xff",mut out) ?? 0)==0
+}
+
+test "cloud RGB handles prefixes, missing data and channel boundaries" {
+    assert distance(channels("###ff00aA12"),"ff00aaFF")==0
+    assert distance(channels("0000FF"),"#000100")==65026
+    assert distance(channels("FF0000"),"#00FF00")==130050
+    for bad in ["","#####","abcde","gg0000","aab#00","00000x","ØFF0000"] {
+        assert distance(channels(bad),"FFFFFF")==1073741823
+        assert distance(channels("000000"),bad)==1073741823
+    }
+}
+
+test "automatic slots keep order, ties and unique physical tray IDs" {
+    let filaments:Vec<Material>=[
+        Material {id:3,kind:"pLa",color:"#FFFFFF"},
+        Material {id:5,kind:"PLA",color:"FFFFFF00"},
+        Material {id:8,kind:"PLA",color:"bad"},
+        Material {id:9,kind:"PLA",color:"FF0000"}
+    ]
+    let trays:Vec<Material>=[
+        Material {id:4,kind:"PETG",color:"FFFFFF"},
+        Material {id:2,kind:"PLA",color:"FFFFFF00"},
+        Material {id:2,kind:"PLA",color:"FFFFFF"},
+        Material {id:128,kind:"PLA",color:"###FFFFFF"},
+        Material {id:254,kind:"PLA",color:"888888"}
+    ]
+    let result=nearest(Materials {filaments:move filaments,trays:move trays})
+    assert std.json.encode(json_pairs(result))=="[[3,2],[5,128],[8,254]]"
+}
+
+test "legacy JSON mapping retains nested pairs and rejects malformed rows" {
+    let prefix="{\"materials\":{\"filaments\":[],\"trays\":[]},\"count\":1,\"pairs\":"
+    let good="${prefix}[[1,254]]}"
+    let result=dispatch("mapping",good) ?? ""
+    assert result.contains("\"pairs\":[[1,254]]")
+    assert result.contains("\"use_ams\":false")
+    for rows in ["[[]]","[[1]]","[[1,2,3]]","[[1,255]]","[[4097,1]]"] {
+        let bad="${prefix}${rows}}"
+        assert (dispatch("mapping",bad) ?? "")==""
+    }
+}
+
+test "used slot bits are distinct across all four words" {
+    let fs=Vec.new<Material>()
+    let ts=Vec.new<Material>()
+    for slot in [0u64,63,64,127,128,191,192,254] {
+        fs.push(Material {id:slot+1,kind:"PLA",color:"000000"})
+        ts.push(Material {id:slot,kind:"PLA",color:"000000"})
+        ts.push(Material {id:slot,kind:"PLA",color:"000000"})
+    }
+    let result=nearest(Materials {filaments:move fs,trays:move ts})
+    assert std.json.encode(json_pairs(result))=="[[1,0],[64,63],[65,64],[128,127],[129,128],[192,191],[193,192],[255,254]]"
 }
