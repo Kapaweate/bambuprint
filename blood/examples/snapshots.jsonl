@@ -1,0 +1,7 @@
+{"state":"RUNNING","job":"Demo cube","progress":36,"layer":36,"layers":100,"minutes_left":49,"nozzle_c":208,"bed_c":58,"fault":0,"age_s":1,"slots":["Cyan","Orange","Black","Gray"]}
+{"state":"PAUSE","job":"Demo cube","progress":52,"layer":52,"layers":100,"minutes_left":34,"nozzle_c":197,"bed_c":57,"fault":0,"age_s":4,"slots":["Cyan","Orange","Black","Gray"]}
+{"state":"RUNNING","job":"Demo cube","progress":59,"layer":59,"layers":100,"minutes_left":31,"nozzle_c":210,"bed_c":60,"fault":0,"age_s":42,"slots":["Cyan","Orange","Black","Gray"]}
+{"state":"FAILED","job":"Demo cube","progress":61,"layer":61,"layers":100,"minutes_left":0,"nozzle_c":182,"bed_c":46,"fault":12,"age_s":2,"slots":["Cyan","Orange","Black","Gray"]}
+{"state":"OFFLINE","job":"Demo cube","progress":0,"layer":0,"layers":100,"minutes_left":0,"nozzle_c":0,"bed_c":0,"fault":0,"age_s":1,"slots":["Cyan","Orange","Black","Gray"]}
+{"state":"FINISH","job":"Demo cube","progress":100,"layer":100,"layers":100,"minutes_left":0,"nozzle_c":30,"bed_c":25,"fault":0,"age_s":3,"slots":["Cyan","Orange","Black","Gray"]}
+{"state":"IDLE","job":"No job","progress":0,"layer":0,"layers":0,"minutes_left":0,"nozzle_c":23,"bed_c":23,"fault":0,"age_s":0,"slots":["Cyan","Orange","Black","Gray"]}

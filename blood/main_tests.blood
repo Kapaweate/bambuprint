@@ -1,0 +1,45 @@
+namespace panel
+
+fn sample() -> Snapshot {
+    Snapshot {
+        state: "RUNNING", job: "Demo cube", progress: 10, layer: 3, layers: 30,
+        minutes_left: 10, nozzle_c: 205, bed_c: 55, fault: 0, age_s: 1, slots: []
+    }
+}
+
+test "status precedence" {
+    let s = sample()
+    s.age_s = 30
+    assert classify(s) == "RUNNING"
+    s.fault = 1
+    assert classify(s) == "FAULT"
+    s.state = "OFFLINE"
+    assert classify(s) == "OFFLINE"
+    s.age_s = 31
+    assert classify(s) == "STALE"
+}
+
+test "unsupported and malformed" {
+    let s = sample()
+    s.state = "UNRECOGNIZED"
+    assert classify(s) == "UNKNOWN"
+    assert !known(s.state)
+    s.layer = 31
+    assert !valid(s)
+    assert render("{}",true,false) == invalid(true)
+    assert !label("a\nb",10)
+}
+
+test "agent record has no color codes or permission to start" {
+    let line = std.json.encode(sample())
+    let json = render(line,true,true)
+    assert !json.contains("\x1b")
+    assert json.contains(r#""can_start":false"#)
+    assert render(line,false,true).contains("\x1b")
+}
+
+test "time formatting" {
+    assert time_left(0) == "0h 00m"
+    assert time_left(61) == "1h 01m"
+    assert time_left(119) == "1h 59m"
+}

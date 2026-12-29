@@ -1,0 +1,143 @@
+namespace panel
+
+// A snapshot is supplied by the caller. Never contact a device or accept actions.
+@derive(std.Json)
+struct Snapshot {
+    state: str, job: str, progress: u64, layer: u64, layers: u64,
+    minutes_left: u64, nozzle_c: u64, bed_c: u64,
+    fault: u64, age_s: u64, slots: Vec<str>
+}
+
+@derive(std.Json)
+struct Report {
+    source: str, state: str, current: bool, can_start: bool,
+    display: str, snapshot: Snapshot
+}
+
+fn label(s: str, limit: u64) -> bool {
+    if s.is_empty() || s.len() > limit || s.trim() != s { return false }
+    for c in s.chars() {
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+             (c >= 48 && c <= 57) || c == 32 || c == 45 || c == 95 || c == 46) {
+            return false
+        }
+    }
+    true
+}
+
+fn valid(s: Snapshot) -> bool {
+    if !label(s.state, 16) || !label(s.job, 28) || s.slots.len() > 4 { return false }
+    for slot in s.slots { if !label(slot, 9) { return false } }
+    s.progress <= 100 && s.layers <= 99999 && s.layer <= s.layers &&
+        s.minutes_left <= 99999 && s.nozzle_c <= 500 && s.bed_c <= 200 &&
+        s.fault <= 4294967295 && s.age_s <= 4294967295
+}
+
+fn known(state: str) -> bool {
+    state == "RUNNING" || state == "PREPARE" || state == "SLICING" ||
+    state == "PAUSE" || state == "FAILED" || state == "FINISH" || state == "IDLE"
+}
+
+fn classify(s: Snapshot) -> str {
+    if s.age_s > 30 { return "STALE" }
+    if s.state == "OFFLINE" { return "OFFLINE" }
+    if !known(s.state) { return "UNKNOWN" }
+    if s.fault != 0 || s.state == "FAILED" { return "FAULT" }
+    s.state.clone()
+}
+
+fn message(state: str) -> str {
+    if state == "STALE" { return "Stale report   /   Refresh readings" }
+    if state == "OFFLINE" { return "Offline   /   Readings unavailable" }
+    if state == "FAULT" { return "Fault   /   Inspect printer" }
+    if state == "RUNNING" { return "Printing   /   Monitor only" }
+    if state == "PREPARE" || state == "SLICING" { return "Preparing   /   Wait for progress" }
+    if state == "PAUSE" { return "Paused   /   Check printer" }
+    if state == "FINISH" { return "Finished   /   Inspect part and clear bed" }
+    if state == "IDLE" { return "Idle   /   Bed clearance unverified" }
+    "Unknown state   /   Check printer"
+}
+
+fn pad(s: str, width: u64) -> str {
+    let out = s.clone()
+    for j in s.len()..width { out.push(" ") }
+    out
+}
+
+fn time_left(m: u64) -> str {
+    if m % 60 < 10 { "${m / 60}h 0${m % 60}m" } else { "${m / 60}h ${m % 60}m" }
+}
+
+fn paint(text: str, code: str, color: bool) -> str {
+    if color { "\x1b[${code}m${text}\x1b[0m" } else { text.clone() }
+}
+
+fn screen(s: Snapshot, state: str, current: bool, color: bool) -> str {
+    let rule = paint("  ─────────────────────────────────────────────────────","90",color)
+    let heading = paint("PRINTER","1;36",color)
+    let tone = if state == "FAULT" { "1;31" } else if !current || state == "PAUSE" { "1;33" } else { "1;32" }
+    let badge = paint("● $state",tone,color)
+    let d = "  $heading                                      SNAPSHOT\n$rule\n"
+    d.push("  ${pad(s.job,31)} $badge\n")
+    if !current {
+        d.push("  Last report   ${s.age_s}s ago   /   ${s.state}\n")
+    } else {
+        let filled = s.progress * 36 / 100
+        let bar = ""
+        let empty = ""
+        for i in 0..filled { bar.push("█") }
+        for i in filled..36 { empty.push("░") }
+        d.push("  ${paint(bar,tone,color)}${paint(empty,"90",color)}   ${s.progress}%\n\n")
+        let left = if state == "RUNNING" { time_left(s.minutes_left) } else { "—" }
+        d.push("  Layer   ${pad("${s.layer} / ${s.layers}",22)}Left    $left\n")
+        d.push("  Nozzle  ${pad("${s.nozzle_c}°C",23)}Bed     ${s.bed_c}°C\n")
+        let slots = if s.slots.is_empty() { "—" } else { std.text.join(s.slots,"  ·  ") }
+        d.push("  Slots   $slots\n")
+    }
+    d.push("$rule\n  ${message(state)}\n")
+    d.push("  Report age  ${s.age_s}s    Fault code  ${s.fault}    View only")
+    d
+}
+
+fn invalid(json: bool) -> str {
+    if json { r#"{"source":"snapshot","state":"INVALID","current":false,"can_start":false,"display":"Invalid snapshot","snapshot":null}"# }
+    else { "Invalid snapshot" }
+}
+
+fn render(line: str, json: bool, color: bool) -> str {
+    if line.is_empty() || line.len() > 1024 { return invalid(json) }
+    let parsed = try std.json.decode<Snapshot>(line)
+    let .Ok(s) = parsed else { return invalid(json) }
+    if !valid(s) { return invalid(json) }
+    let state = classify(s)
+    let current = s.age_s <= 30 && known(s.state)
+    let display = screen(s,state,current,color && !json)
+    if !json { return display }
+    std.json.encode(Report {
+        source: "snapshot", state: move state, current, can_start: false,
+        display: move display, snapshot: move s
+    })
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let json = args.len() == 1 && args[0] == "--json"
+        let color = args.len() == 1 && args[0] == "--color"
+        if !args.is_empty() && !json && !color {
+            std.sys.Stdio.eprintln("Usage: panel [--json | --color] < snapshots.jsonl")
+            if args.len() == 1 && args[0] == "--help" { return }
+            fail std.Malformed { at: 0 }
+        }
+        let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
+        if input.is_empty() {
+            std.sys.Stdio.write_out(invalid(json))?
+            std.sys.Stdio.write_out("\n")?
+            return
+        }
+        for line in input.lines() {
+            std.sys.Stdio.write_out(render(line,json,color))?
+            std.sys.Stdio.write_out("\n")?
+        }
+    }
+}

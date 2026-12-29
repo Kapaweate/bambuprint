@@ -1,0 +1,12 @@
+/panel
+/.blood/
+/build/
+/target/
+__pycache__/
+.DS_Store
+.env
+.env.*
+*.log
+*.json
+*.jsonl
+!/examples/snapshots.jsonl
