@@ -1,5 +1,7 @@
 # Filament mapping and small-plate preparation
 
+See the [follow-up XML benchmark and mapper trace](XML.md) for the next release.
+
 The optimized Blood mapper took **38.8% less time** than the initial Blood port on this fixture. It won all 12 blocks against that version. The original Rust mapper was still quicker by about 4 µs per operation.
 
 | Median time per operation | Earlier native release | Initial Blood port | Optimized Blood |

@@ -7,6 +7,10 @@ pub fn a1_engine(operation:[u8],input:[u8],mut output:[u8]) -> u64 {
     let .Ok(op)=try std.text.from_utf8_slice(operation) else {return 0}
     if input.len()>104857600 {return 0}
     if op=="route-v1" || op=="select-v1" || op=="suggest-v1" {return route(op,input,mut output) ?? 0}
+    if op=="xml-model" {return strip_model(input,mut output) ?? 0}
+    if op=="xml-settings" || op=="xml-plate" || op=="xml-summary" {
+        return xml_edits(op,input,mut output) ?? 0
+    }
     if op=="mesh" {
         let .Ok(mesh)=try normalize(input) else {return 0}
         let b=mesh.view_of()

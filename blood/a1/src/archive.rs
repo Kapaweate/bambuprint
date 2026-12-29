@@ -183,6 +183,89 @@ fn as_xml(e: &Element) -> Result<Vec<u8>> {
     e.write(&mut b)?;
     Ok(b)
 }
+// Feed decoded XML fields to Blood. Use xmltree to preserve namespaces,
+// unknown elements and attribute escaping when applying the edit stream.
+fn push_field(dst: &mut Vec<u8>, s: &str) -> Result<()> {
+    dst.extend_from_slice(&u32::try_from(s.len())?.to_le_bytes());
+    dst.extend_from_slice(s.as_bytes());
+    Ok(())
+}
+
+fn edit_field<'a>(bytes: &mut &'a [u8]) -> Result<&'a str> {
+    let n = bytes.iter().position(|&b| b == 0).context("PLATE")?;
+    let (s, rest) = bytes.split_at(n);
+    *bytes = &rest[1..];
+    Ok(std::str::from_utf8(s)?)
+}
+
+#[derive(Default)]
+struct Edits {
+    input: Vec<u8>,
+    output: Vec<u8>,
+}
+
+impl Edits {
+    fn apply(&mut self, op: &str, parent: &mut Element, color: Option<&str>) -> Result<()> {
+        let input = &mut self.input;
+        input.clear();
+        if op == "xml-summary" {
+            push_field(input, color.unwrap_or_default())?;
+        }
+        let mut cap = 1usize;
+        for child in parent.children.iter().filter_map(|n| n.as_element()) {
+            push_field(input, &child.name)?;
+            cap += 1;
+            if op == "xml-summary" {
+                let flags = input.len();
+                input.push(0);
+                for (bit, k) in ["key", "value", "id"].iter().enumerate() {
+                    if let Some(v) = child.attributes.get(*k) {
+                        input[flags] |= 1 << bit;
+                        push_field(input, v)?;
+                    }
+                }
+                // Longest edit payload is "color\0#RRGGBB\0".
+                cap += 14;
+            }
+        }
+        ensure!(cap <= 12 * MIB, "PLATE");
+        self.output.resize(cap, 0);
+        let n = bridge::call_into(op, input, &mut self.output)?;
+        let result = self.output.get(..n).context("PLATE")?;
+        let mut stream = result.strip_prefix(&[1]).context("PLATE")?;
+        let mut drop_any = false;
+        // Record removals by consuming the element's name. An XML name
+        // cannot be empty, and non-element nodes never receive an edit.
+        for child in parent
+            .children
+            .iter_mut()
+            .filter_map(|n| n.as_mut_element())
+        {
+            match stream.split_off_first().context("PLATE")? {
+                0 => (),
+                1 if op != "xml-summary" => {
+                    child.name.clear();
+                    drop_any = true;
+                }
+                2 if op == "xml-summary" => {
+                    let key = edit_field(&mut stream)?;
+                    let val = edit_field(&mut stream)?;
+                    ensure!(matches!(key, "value" | "color"), "PLATE");
+                    child.attributes.insert(key.into(), val.into());
+                }
+                _ => bail!("PLATE"),
+            }
+        }
+        ensure!(stream.is_empty(), "PLATE");
+        if drop_any {
+            parent
+                .children
+                .retain(|n| n.as_element().is_none_or(|e| !e.name.is_empty()));
+        }
+        Ok(())
+    }
+}
+
 fn rewrite(files: &mut Files, colors: &[String]) -> Result<()> {
     let mut settings = xml(field(files, SETTINGS)?)?;
     ensure!(
@@ -191,42 +274,48 @@ fn rewrite(files: &mut Files, colors: &[String]) -> Result<()> {
             .is_some_and(|v| v == GCODE),
         "PLATE"
     );
-    settings.children.retain(|x| {
-        !x.as_element()
-            .is_some_and(|e| matches!(e.name.as_str(), "object" | "assemble"))
+    let mut edits = Edits::default();
+    edits.apply("xml-settings", &mut settings, None)?;
+    edits.apply(
+        "xml-plate",
+        settings.get_mut_child("plate").context("PLATE")?,
+        None,
+    )?;
+
+    let model = field(files, MODEL)?;
+    let mut stripped = vec![0; model.len().saturating_add(22).min(4 * MIB)];
+    let len = bridge::call_into("xml-model", model, &mut stripped)?;
+    ensure!(len <= stripped.len(), "PLATE");
+    stripped.truncate(len);
+    // Keep the original independent Unicode-aware residual-object check.
+    static OBJECT: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"<(?:[\w.-]+:)?object\b").expect("constant object pattern")
     });
-    settings
-        .get_mut_child("plate")
-        .context("PLATE")?
-        .children
-        .retain(|x| !x.as_element().is_some_and(|e| e.name == "model_instance"));
-    files.insert(SETTINGS.into(), as_xml(&settings)?);
-    let model = std::str::from_utf8(field(files, MODEL)?)?;
-    let re = Regex::new(r"(?s)<resources\b.*?</build>")?;
-    ensure!(re.find_iter(model).count() == 1, "PLATE");
-    let stripped = re.replace(model, "<resources/>\n <build/>").into_owned();
-    ensure!(
-        !Regex::new(r"<(?:[\w.-]+:)?object\b")?.is_match(&stripped),
-        "PLATE"
-    );
-    Element::parse(stripped.as_bytes())?;
-    files.retain(|n, _| !n.starts_with("3D/"));
-    files.insert(MODEL.into(), stripped.into_bytes());
-    let mut info = xml(field(files, INFO)?)?;
-    let p = info.get_mut_child("plate").context("PLATE")?;
-    for e in p.children.iter_mut().filter_map(|x| x.as_mut_element()) {
-        if e.name == "metadata"
-            && attr(e, "key")? == "printer_model_id"
-            && attr(e, "value")?.is_empty()
-        {
-            e.attributes.insert("value".into(), "N2S".into());
-        }
-        if e.name == "filament" && colors.len() == 1 && attr(e, "id")? == "1" {
-            e.attributes
-                .insert("color".into(), format!("#{}", colors[0]));
-        }
+    let text = std::str::from_utf8(&stripped)?;
+    // Every match has one of these literal prefixes. Avoid initializing
+    // the Unicode regex for the usual geometry-free result.
+    if text.contains("<object") || text.contains(":object") {
+        ensure!(!OBJECT.is_match(text), "PLATE");
     }
-    files.insert(INFO.into(), as_xml(&info)?);
+    Element::parse(stripped.as_slice())?;
+
+    let mut info = xml(field(files, INFO)?)?;
+    only_plate(&info)?;
+    let color = match colors {
+        [one] => Some(one.as_str()),
+        _ => None,
+    };
+    edits.apply(
+        "xml-summary",
+        info.get_mut_child("plate").context("PLATE")?,
+        color,
+    )?;
+    let settings = as_xml(&settings)?;
+    let info = as_xml(&info)?;
+    files.retain(|n, _| !n.starts_with("3D/"));
+    files.insert(MODEL.into(), stripped);
+    files.insert(SETTINGS.into(), settings);
+    files.insert(INFO.into(), info);
     Ok(())
 }
 pub fn prepare(b: &[u8], name: &str, dims: &V, colors: &[String]) -> Result<(V, Vec<u8>)> {
@@ -365,5 +454,92 @@ mod tests {
         drop(cursor);
         b[offset] ^= 42;
         assert!(unpack(&b, true).is_err())
+    }
+    fn rewrite_fixture() -> Files {
+        Files::from([
+            (SETTINGS.into(), br#"<config><object/><assemble/><plate><metadata key='gcode_file' value='Metadata/plate_1.gcode'/><model_instance/><other><model_instance/></other></plate><extra note='a &amp; b'/></config>"#.to_vec()),
+            (MODEL.into(), b"<model><resources><object/></resources><build></build></model>".to_vec()),
+            ("3D/Objects/part.model".into(),vec![1,2,3]),
+            (INFO.into(), br##"<config><plate><metadata key='printer_model_id' value=''/><filament id='1' color='#112233'/><filament id='2' color='#ABCDEF'/><warning msg='unexpected'/></plate></config>"##.to_vec()),
+            (GCODE.into(), b"unchanged".to_vec())
+        ])
+    }
+
+    #[test]
+    fn xml_edits_preserve_unrelated_data_and_warnings() -> Result<()> {
+        let mut f = rewrite_fixture();
+        rewrite(&mut f, &["00BEEF".into()])?;
+        assert_eq!(f[GCODE], b"unchanged");
+        assert_eq!(f[MODEL], b"<model><resources/>\n <build/></model>");
+        assert!(!f.contains_key("3D/Objects/part.model"));
+        let settings = xml(&f[SETTINGS])?;
+        assert!(settings.get_child("object").is_none() && settings.get_child("assemble").is_none());
+        let plate = only_plate(&settings)?;
+        assert!(plate.get_child("model_instance").is_none());
+        assert!(
+            plate
+                .get_child("other")
+                .unwrap()
+                .get_child("model_instance")
+                .is_some()
+        );
+        assert_eq!(attr(settings.get_child("extra").unwrap(), "note")?, "a & b");
+        let info = xml(&f[INFO])?;
+        assert!(!warnings(&info));
+        let plate = only_plate(&info)?;
+        assert_eq!(meta(plate)?["printer_model_id"], "N2S");
+        let slots: Vec<_> = items(plate, "filament")
+            .map(|e| attr(e, "color").unwrap())
+            .collect();
+        assert_eq!(slots, ["#00BEEF", "#ABCDEF"]);
+        Ok(())
+    }
+
+    #[test]
+    fn multicolor_rewrite_keeps_spools_and_existing_model() -> Result<()> {
+        let mut f = rewrite_fixture();
+        f.insert(INFO.into(),br##"<config><plate><metadata value='other' key='printer_model_id'/><filament id='1' color='#112233'/><filament id='2' color='#ABCDEF'/></plate></config>"##.to_vec());
+        let original = xml(&f[INFO])?;
+        rewrite(&mut f, &["EE0000".into(), "00EE00".into()])?;
+        assert_eq!(xml(&f[INFO])?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_xml_cannot_commit_partial_edits() {
+        for (path, data) in [
+            (
+                MODEL,
+                "<model><resources/><build></build><p:object xmlns:p='urn:part'/></model>",
+            ),
+            (MODEL, "<model><resources/><build></build><object/></model>"),
+            (MODEL, "<model><resources/><build></build></wrong>"),
+            (
+                MODEL,
+                "<model><resources/><build></build><resources/><build></build></model>",
+            ),
+            (SETTINGS, "<config><plate/><plate/></config>"),
+            (
+                SETTINGS,
+                "<config><plate><metadata key='gcode_file' value='other'/></plate></config>",
+            ),
+            (
+                SETTINGS,
+                "<config><plate><metadata key='gcode_file' value='Metadata/plate_1.gcode'/><metadata key='gcode_file' value='Metadata/plate_1.gcode'/></plate></config>",
+            ),
+            (
+                INFO,
+                "<config><plate><metadata key='printer_model_id'/></plate></config>",
+            ),
+            (INFO, "<config><plate><filament/></plate></config>"),
+            (INFO, "<!DOCTYPE x><config><plate/></config>"),
+            (INFO, "<config><plate/><plate/></config>"),
+        ] {
+            let mut f = rewrite_fixture();
+            f.insert(path.into(), data.as_bytes().to_vec());
+            let before = f.clone();
+            assert!(rewrite(&mut f, &["FFFFFF".into()]).is_err(), "{data}");
+            assert_eq!(f, before);
+        }
     }
 }

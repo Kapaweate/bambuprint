@@ -113,3 +113,32 @@ test "versioned mapping carries only complete arrays across the boundary" {
     let body=reply.to_str_range(28,n) ?? ""
     assert body=="[3][{\"ams_id\":0,\"slot_id\":3}][{\"ams\":3,\"filamentId\":\"\",\"filamentType\":\"PLA\",\"nozzleId\":0,\"sourceColor\":\"123ABCFF\",\"targetColor\":\"123ABCFF\"}]"
 }
+
+test "model rewrite is bounded and requires one resources block" {
+    let buf=std.bytes.Bytes.zeroed(96)
+    let out=buf.slice_mut(0,96)
+    let model="<model><resources a='b'><object/></resources><build></build></model>"
+    let n=strip_model(model,mut out) ?? 0
+    assert n>0
+    assert (std.text.from_utf8_slice(out[0..n]) ?? "")=="<model><resources/>\n <build/></model>"
+    let short=std.bytes.Bytes.zeroed(8)
+    let small=short.slice_mut(0,8)
+    assert (strip_model(model,mut small) ?? 0)==0
+    for bad in ["<resources/>","<resourcesMore/></build>","<resources/><resources/></build>",
+        "<resources/></build><resources/></build>","<resource></build>"] {
+        assert (strip_model(bad,mut out) ?? 0)==0
+    }
+}
+
+test "XML edit stream rejects incomplete fields and flags" {
+    let buf=std.bytes.Bytes.zeroed(32)
+    let out=buf.slice_mut(0,32)
+    let req=std.bytes.Bytes.new()
+    req.push_u32_le(0)
+    req.push_u32_le(8)
+    req.push_str("metadata")
+    assert (xml_edits("xml-summary",req,mut out) ?? 0)==0
+    req.push_byte(8)
+    assert (xml_edits("xml-summary",req,mut out) ?? 0)==0
+    assert (xml_edits("xml-plate",b"\xff\xff\xff\xff",mut out) ?? 0)==0
+}
